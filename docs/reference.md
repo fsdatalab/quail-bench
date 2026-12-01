@@ -332,6 +332,11 @@ produces different tables for the same query.
 
 - IDs and answers must be nonnull, and every ID must exist in its input table.
 - Each ID, or each ID pair for a join, appears at most once per table.
+- A table may add a nonnull boolean `proxy` column. Set it true for a tuple
+  the engine answered without its model, for example with an embedding or a
+  smaller model. QUAIL-B scores these answers as usual, but leaves them out
+  of input and minimum tokens. Without the column, every tuple counts as
+  asked of the model.
 - Return a table for some operators to score only those operators.
 - Return a table for every operator to enable the checks and metrics below.
   Use `{}` for a query with zero operators of one kind, and `None` to omit a
