@@ -603,6 +603,15 @@ def _reported_input_tokens(measurements) -> int | None:
     return total
 
 
+def _model_answers(answers) -> dict:
+    """Drop the rows a true `proxy` column marks as answered without the model."""
+    return {
+        operator_id: table.filter(pc.invert(table.column("proxy")))
+        if "proxy" in table.column_names else table
+        for operator_id, table in answers.items()
+    }
+
+
 def input_tokens(spec, pieces, filter_answers, join_answers,
                  documents: DocumentTokens,
                  classify_answers=None, score_answers=None,
@@ -698,6 +707,8 @@ def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
       and regret are unavailable because a total does not describe prefixes.
     - A missing answer table makes input tokens unavailable. An empty answer
       table contributes zero input tokens.
+    - A filter or join row whose `proxy` column is true was answered without
+      the model, so it adds nothing to input or minimum tokens.
 
     Args:
         spec: The query.
@@ -731,7 +742,8 @@ def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
     name = pieces["tokenizer"]
     if name not in stores:
         stores[name] = DocumentTokens(corpus_rows, load_tokenizer(name))
-    answers = (output.filter_answers, output.join_answers, stores[name],
+    answers = (_model_answers(output.filter_answers),
+               _model_answers(output.join_answers), stores[name],
                output.classify_answers, output.score_answers,
                output.extract_answers, output.features_answers,
                output.map_answers)
