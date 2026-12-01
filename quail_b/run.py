@@ -518,6 +518,12 @@ def _validate_output(spec, output, tables):
                 answer_labels(spec, output.classify_answers))
             if not (pc.all(mask).as_py() if rows_to_check.num_rows else True):
                 raise ValueError("a returned row is not implied by the answers")
+
+    def validate_proxy(table):
+        if "proxy" in table.column_names and (
+                table["proxy"].null_count or str(table["proxy"].type) != "bool"):
+            raise ValueError("proxy flags must be non-null booleans")
+
     filters = {
         filter_spec.id: filter_spec for filter_spec in spec.info.filters
     }
@@ -528,6 +534,7 @@ def _validate_output(spec, output, tables):
         validate_ids(table, [alias])
         if table["answer"].null_count or str(table["answer"].type) != "bool":
             raise ValueError("predicate answers must be non-null booleans")
+        validate_proxy(table)
     joins = {join.id: join for join in spec.info.joins}
     for operator_id, table in (output.join_answers or {}).items():
         if operator_id not in joins:
@@ -535,6 +542,7 @@ def _validate_output(spec, output, tables):
         validate_ids(table, joins[operator_id].relations)
         if table["answer"].null_count or str(table["answer"].type) != "bool":
             raise ValueError("predicate answers must be non-null booleans")
+        validate_proxy(table)
     classifies = {operator.id: operator for operator in spec.info.classifies}
     for operator_id, table in (output.classify_answers or {}).items():
         if operator_id not in classifies:

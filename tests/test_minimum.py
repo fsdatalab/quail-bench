@@ -280,6 +280,32 @@ def test_token_metrics_reject_fresh_tokens_below_one_ask_of_a_repeated_text(
         metrics(once - 1)
 
 
+def test_token_metrics_leave_out_rows_answered_by_a_proxy(monkeypatch):
+    monkeypatch.setattr("quail_b.minimum.load_tokenizer", lambda _: _encode)
+    spec = _filter_spec()
+    corpus = {"docs": pa.table({"id": ["a", "b"], "body": ["alpha", "beta"]})}
+    pieces = {"tokenizer": "test", "preamble": PRE,
+              "filters": [{"id": "filter-1", "tail": QUESTION}]}
+
+    def metrics(fresh, proxy=None):
+        table = {"d": ["a", "b"], "answer": [True, False]}
+        if proxy is not None:
+            table["proxy"] = proxy
+        return token_metrics(spec, RunOutput(
+            {"filter-1": pa.table(table)}, {}, pa.table({"d": ["a"]}),
+            runtime_s=1.0, measurements={"fresh_tokens": fresh},
+            prompt_pieces=pieces), corpus)
+
+    # a cascade asks the model about a and lets a cheaper model answer b
+    asked = len(PRE) + 5 + len(QUESTION)
+    with pytest.raises(ValueError, match="below the minimum"):
+        metrics(asked)
+    got = metrics(asked, proxy=[False, True])
+    assert got["minimum_tokens"] == asked and got["input_tokens"] == asked
+    assert got["regret_tokens"] == 0
+    assert metrics(10**6, proxy=[False, False]) == metrics(10**6)
+
+
 def test_partner_trie_size_matches_the_trie_of_any_subset():
     rng = random.Random(0)
     table = ("notes", "text")
