@@ -434,6 +434,17 @@ def test_load_benchmark_with_local_reference_labels(tmp_path):
             wrong_id, queries=["IMDB-1"], output_dir=tmp_path / "bad",
             root=tmp_path, collection_id=collection_id)
 
+    def integer_proxy(query, tables):
+        return RunOutput(
+            {"filter-1": pa.table({
+                "r": ["r0", "r1"], "answer": [True, False], "proxy": [1, 0]})},
+            {}, pa.table({"r": ["r0"]}), runtime_s=2.0)
+
+    with pytest.raises(ValueError, match="proxy flags"):
+        benchmark.run(
+            integer_proxy, queries=["IMDB-1"], output_dir=tmp_path / "proxy",
+            root=tmp_path, collection_id=collection_id)
+
     def repeated_row(query, tables):
         return RunOutput(None, None, pa.table({"r": ["r0", "r0"]}), runtime_s=2.0)
 

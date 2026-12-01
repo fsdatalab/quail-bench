@@ -31,10 +31,12 @@ class RunOutput:
     Attributes:
         filter_answers: Filter operator ID to a table with the relation's
             alias column and a boolean `answer` column, one row per document
-            the engine asked about.
+            the engine asked about. An optional boolean `proxy` column
+            marks rows answered without the model; token metrics leave
+            them out.
         join_answers: Join operator ID to a table with one ID column
             per joined relation and a boolean `answer` column, one row per
-            evaluated tuple.
+            evaluated tuple, with the same optional `proxy` column.
         rows: The final rows: one ID column per selected alias, named by
             the alias, and one string column per selected label column,
             named by the query. None when a saved run is rescored from
