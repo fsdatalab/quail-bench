@@ -330,12 +330,6 @@ def _id_table(columns: dict[str, list]) -> pa.Table:
     })
 
 
-def _distinct(table: pa.Table) -> pa.Table:
-    if table.num_rows == 0:
-        return table
-    return table.group_by(table.column_names).aggregate([])
-
-
 def _as_string_ids(table: pa.Table, aliases) -> pa.Table:
     return _distinct(pa.table({
         alias: table.column(alias).cast(pa.string()) for alias in aliases
@@ -1049,6 +1043,8 @@ def _distinct(table: pa.Table) -> pa.Table:
     """Return the table's distinct rows, every column as a string."""
     table = pa.table({name: pc.cast(table.column(name), pa.string())
                       for name in table.column_names})
+    if table.num_rows == 0:
+        return table
     return table.group_by(table.column_names).aggregate([])
 
 
