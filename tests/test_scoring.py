@@ -18,6 +18,7 @@ from quail_b.predicates import PREDICATES, predicate_payload
 from quail_b.queries import QuerySpec, queries
 from quail_b.scoring import (
     RunOutput,
+    agreement,
     evaluate,
     expected_rows,
     join_size,
@@ -179,6 +180,72 @@ def test_scores_answers_and_final_rows():
     }
     assert evaluation["input_document_rows"] == 4
     assert evaluation["unique_input_documents"] == 4
+
+
+def test_proxy_rows_still_count_toward_accuracy():
+    truth = _truth()
+    filter_plain = pa.table({"r": ["r0", "r1"], "answer": [True, True]})
+    filter_proxy = filter_plain.append_column("proxy", pa.array([False, True]))
+    join_plain = pa.table({
+        "r": ["r0", "r0"], "a": ["a0", "a1"], "answer": [False, False]})
+    join_proxy = join_plain.append_column("proxy", pa.array([True, False]))
+
+    filter_labels = truth.predicates["test.review.filter"]
+    join_labels = truth.predicates["test.review.aspect"]
+    filter_counts = agreement(filter_proxy, ["r"], filter_labels)
+    assert filter_counts == agreement(filter_plain, ["r"], filter_labels)
+    assert filter_counts.evaluated == 2 and filter_counts.correct == 1
+    assert filter_counts.false_positive == 1
+
+    join_counts = agreement(join_proxy, ["r", "a"], join_labels)
+    assert join_counts == agreement(join_plain, ["r", "a"], join_labels)
+    assert join_counts.evaluated == 2 and join_counts.correct == 1
+    assert join_counts.false_negative == 1
+
+    empty_rows = pa.table(
+        {"r": [], "a": []},
+        schema=pa.schema([("r", pa.string()), ("a", pa.string())]))
+    plain_eval = evaluate(
+        SPEC, RunOutput({"filter-1": filter_plain}, {"join-1": join_plain},
+                        empty_rows), truth, CORPUS)
+    proxy_eval = evaluate(
+        SPEC, RunOutput({"filter-1": filter_proxy}, {"join-1": join_proxy},
+                        empty_rows), truth, CORPUS)
+    assert proxy_eval == plain_eval
+    assert proxy_eval["answer_accuracy"]["evaluated"] == 4
+    assert proxy_eval["answer_accuracy"]["correct"] == 2
+    assert proxy_eval["answer_accuracy"]["accuracy"] == 0.5
+    assert [item["evaluated"] for item in proxy_eval["per_predicate"]] == [2, 2]
+    assert [item["correct"] for item in proxy_eval["per_predicate"]] == [1, 1]
+
+    # proxy=True rows that predict True also feed output_accuracy
+    matching_filter = pa.table({
+        "r": ["r0", "r1"], "answer": [True, False], "proxy": [True, False]})
+    matching_join = pa.table({
+        "r": ["r0", "r0"], "a": ["a0", "a1"], "answer": [True, False],
+        "proxy": [True, False]})
+    matched = evaluate(
+        SPEC, RunOutput({"filter-1": matching_filter}, {"join-1": matching_join},
+                        pa.table({"r": ["r0"], "a": ["a0"]})), truth, CORPUS)
+    assert matched["answer_accuracy"]["evaluated"] == 4
+    assert matched["answer_accuracy"]["accuracy"] == 1.0
+    assert matched["output_accuracy"]["exact_match"] is True
+
+    from quail_b.run import _validate_output
+
+    tables = {name: pa.Table.from_pylist(rows) for name, rows in CORPUS.items()}
+    _validate_output(
+        SPEC, RunOutput({"filter-1": matching_filter}, {"join-1": matching_join},
+                        pa.table({"r": ["r0"], "a": ["a0"]}), runtime_s=1.0),
+        tables)
+    bad_join = pa.table({
+        "r": ["r0", "r0"], "a": ["a0", "a1"], "answer": [True, False],
+        "proxy": [True, None]})
+    with pytest.raises(ValueError, match="proxy flags"):
+        _validate_output(
+            SPEC, RunOutput({"filter-1": matching_filter}, {"join-1": bad_join},
+                            pa.table({"r": ["r0"], "a": ["a0"]}), runtime_s=1.0),
+            tables)
 
 
 def test_an_answer_without_a_label_is_an_error():
