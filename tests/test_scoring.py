@@ -770,3 +770,37 @@ def test_join_size_counts_a_chain_without_building_it():
     other = pa.table({"x": ["x0", "x1", "x2"]})
     assert join_size(tables + [other]) == 3 * join_size(tables)
     assert join_size([pa.table({"r1": pa.array([], pa.string())})]) == 0
+
+
+def test_distinct_handles_empty_and_duplicate_tables():
+    from quail_b.scoring import _distinct
+
+    empty_strings = pa.table({
+        "a": pa.array([], pa.string()),
+        "b": pa.array([], pa.string()),
+    })
+    out = _distinct(empty_strings)
+    assert out.num_rows == 0
+    assert out.schema == empty_strings.schema
+
+    empty_ints = pa.table({"a": pa.array([], pa.int64())})
+    out = _distinct(empty_ints)
+    assert out.num_rows == 0
+    assert out.schema == pa.schema([("a", pa.string())])
+
+    empty_nulls = pa.table({"a": []})
+    out = _distinct(empty_nulls)
+    assert out.num_rows == 0
+    assert out.schema == pa.schema([("a", pa.string())])
+
+    empty_no_cols = pa.table({})
+    out = _distinct(empty_no_cols)
+    assert out.num_rows == 0
+    assert out.column_names == []
+
+    mixed = pa.table({"a": [1, 1, 2], "b": ["x", "x", "y"]})
+    out = _distinct(mixed)
+    assert sorted(zip(out["a"].to_pylist(), out["b"].to_pylist())) == [
+        ("1", "x"), ("2", "y"),
+    ]
+

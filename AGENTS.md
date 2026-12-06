@@ -73,6 +73,7 @@ Run these checks before pushing:
 ```sh
 uv run --frozen ruff check quail_b tests tools
 uv run --frozen python tools/check_long_strings.py
+uv run --frozen python tools/check_duplicate_defs.py
 uv run --frozen vulture
 uv run --frozen pytest -q
 ```

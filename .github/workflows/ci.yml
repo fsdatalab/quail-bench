@@ -18,6 +18,8 @@ jobs:
         run: uv run --frozen ruff check quail_b tests tools
       - name: Long string literals
         run: uv run --frozen python tools/check_long_strings.py
+      - name: Duplicate definitions
+        run: uv run --frozen python tools/check_duplicate_defs.py
       - name: Dead code (vulture)
         run: uv run --frozen vulture
       - name: Tests
