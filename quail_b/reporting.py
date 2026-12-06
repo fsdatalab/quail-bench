@@ -20,6 +20,7 @@ from quail_b.run import (
     _score,
     _write_json,
 )
+from quail_b.scoring import can_score_from_answers
 
 MEASUREMENT_SCHEMA = pa.schema([
     ("query", pa.string()),
@@ -258,10 +259,7 @@ def report(run_dir, *, rescore=True, cache_dir=None, root=None):
         try:
             query_directory = _query_directory(directory, item)
             output = _read_output(query_directory, item, rows=False)
-            if (output.filter_answers is None or output.join_answers is None
-                    or (spec.info.classifies
-                        and output.classify_answers is None)
-                    or spec.info.relational):
+            if not can_score_from_answers(spec, output):
                 output = _read_output(query_directory, item)
             item["metrics"] = _score(
                 spec, output, suite, record["gpu_count"],
