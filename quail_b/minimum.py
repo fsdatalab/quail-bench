@@ -612,6 +612,32 @@ def _model_answers(answers) -> dict:
     }
 
 
+def _proxy_answers(answers) -> dict:
+    """Keep only rows a true `proxy` column marks as answered without the model."""
+    return {
+        operator_id: table.filter(table.column("proxy"))
+        if "proxy" in table.column_names else table.slice(0, 0)
+        for operator_id, table in answers.items()
+    }
+
+
+def _proxy_input_tokens(spec, pieces, filter_answers, join_answers,
+                        documents: DocumentTokens) -> int | None:
+    """Count prompt input tokens of filter and join rows marked `proxy`."""
+    proxy_pieces = {
+        "preamble": pieces["preamble"],
+        "filters": pieces["filters"],
+        "joins": pieces["joins"],
+        "classifies": [], "scores": [], "extracts": [],
+        "features": [], "maps": [],
+    }
+    return input_tokens(
+        spec, proxy_pieces,
+        _proxy_answers(filter_answers),
+        _proxy_answers(join_answers),
+        documents)
+
+
 def input_tokens(spec, pieces, filter_answers, join_answers,
                  documents: DocumentTokens,
                  classify_answers=None, score_answers=None,
@@ -708,7 +734,10 @@ def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
     - A missing answer table makes input tokens unavailable. An empty answer
       table contributes zero input tokens.
     - A filter or join row whose `proxy` column is true was answered without
-      the model, so it adds nothing to input or minimum tokens.
+      the model, so it is left out of `input_tokens`, `minimum_tokens`, and
+      `regret_tokens`, and its prompt input tokens are reported separately
+      in `proxy_input_tokens` (0 when no rows are marked as proxy, or None
+      without prompt pieces).
 
     Args:
         spec: The query.
@@ -722,7 +751,7 @@ def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
     if output.prompt_pieces is None:
         return {"input_tokens": reported_input, "fresh_tokens": fresh,
                 "minimum_tokens": None, "regret_tokens": None,
-                "regret_approximate": False}
+                "regret_approximate": False, "proxy_input_tokens": None}
     if fresh is None:
         raise ValueError("prompt pieces need a fresh_tokens measurement")
     if output.filter_answers is None or output.join_answers is None:
@@ -750,6 +779,8 @@ def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
     prompt_minimum = _minimum_prompt_tokens(spec, pieces, *answers)
     decode_tokens = _map_decode_tokens(output.map_answers, stores[name])
     piece_input = input_tokens(spec, pieces, *answers)
+    proxy_input = _proxy_input_tokens(
+        spec, pieces, output.filter_answers, output.join_answers, stores[name])
     minimum = prompt_minimum + decode_tokens
     if reported_input is not None:
         if piece_input:
@@ -758,7 +789,8 @@ def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
         return {"input_tokens": reported_input, "fresh_tokens": fresh,
                 "minimum_tokens": minimum,
                 "regret_tokens": max(fresh - minimum, 0),
-                "regret_approximate": True}
+                "regret_approximate": True,
+                "proxy_input_tokens": proxy_input}
     if fresh < minimum:
         raise ValueError(
             f"fresh_tokens ({fresh}) is below the minimum the requests need "
@@ -767,4 +799,5 @@ def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
         "input_tokens": piece_input,
         "fresh_tokens": fresh, "minimum_tokens": minimum,
         "regret_tokens": fresh - minimum, "regret_approximate": False,
+        "proxy_input_tokens": proxy_input,
     }

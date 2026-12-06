@@ -334,10 +334,11 @@ produces different tables for the same query.
 - Each ID, or each ID pair for a join, appears at most once per table.
 - A table may add a nonnull boolean `proxy` column. Set it true for a tuple
   the engine answered without its model, for example with an embedding or a
-  smaller model. QUAIL-B scores these answers as usual, but leaves them out
-  of input and minimum tokens. Without the column, every tuple counts as
-  asked of the model. `proxy` is only honored on filter and join answer
-  tables.
+  smaller model. QUAIL-B scores these answers as usual, leaves them out of
+  `input_tokens`, `minimum_tokens`, and `regret_tokens`, and reports their
+  prompt input tokens separately in `proxy_input_tokens` (0 when no row is
+  marked as proxy). Without the column, every tuple counts as asked of the
+  model. `proxy` is only honored on filter and join answer tables.
 - Return a table for some operators to score only those operators.
 - Return a table for every operator to enable the checks and metrics below.
   Use `{}` for a query with zero operators of one kind, and `None` to omit a
@@ -838,6 +839,7 @@ minimum tokens, recomputed tokens, and KV regret.
 | Span accuracy | Extraction answers |
 | Fresh tokens | `measurements["fresh_tokens"]` |
 | Input tokens and their throughput | Prompt pieces, or reported input tokens |
+| Proxy input tokens | All answer tables, prompt pieces, and fresh tokens |
 | Minimum tokens and KV regret | All answer tables, prompt pieces, and fresh tokens |
 | GPU cost | `gpu_count` and `gpu_hourly_rate_usd` |
 | Cost per million input tokens | GPU cost and a positive input token count |
@@ -909,6 +911,7 @@ made.
 | Metric | Definition |
 | --- | --- |
 | Input tokens | Full evaluated prompts, including tokens served from KV |
+| Proxy input tokens | Full prompts of filter and join rows marked `proxy` |
 | Fresh tokens | Input positions processed by model forward passes |
 | Minimum tokens | Input positions required with an unlimited prefix KV cache |
 | Recomputed tokens | Fresh tokens minus minimum tokens |

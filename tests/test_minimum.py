@@ -298,12 +298,17 @@ def test_token_metrics_leave_out_rows_answered_by_a_proxy(monkeypatch):
 
     # a cascade asks the model about a and lets a cheaper model answer b
     asked = len(PRE) + 5 + len(QUESTION)
+    proxy_asked = len(PRE) + 4 + len(QUESTION)
     with pytest.raises(ValueError, match="below the minimum"):
         metrics(asked)
     got = metrics(asked, proxy=[False, True])
     assert got["minimum_tokens"] == asked and got["input_tokens"] == asked
     assert got["regret_tokens"] == 0
-    assert metrics(10**6, proxy=[False, False]) == metrics(10**6)
+    assert got["proxy_input_tokens"] == proxy_asked > 0
+    unproxied = metrics(10**6)
+    assert unproxied["proxy_input_tokens"] == 0
+    assert got["input_tokens"] + got["proxy_input_tokens"] == unproxied["input_tokens"]
+    assert metrics(10**6, proxy=[False, False]) == unproxied
 
 
 def test_token_metrics_leave_out_join_rows_answered_by_a_proxy(monkeypatch):
@@ -334,15 +339,50 @@ def test_token_metrics_leave_out_join_rows_answered_by_a_proxy(monkeypatch):
             prompt_pieces=pieces), corpus)
 
     asked = len(PRE) + 5 + len(FRAME) + len(LABEL) + 2 + len(TAIL)
+    proxy_asked = len(PRE) + 4 + len(FRAME) + len(LABEL) + 2 + len(TAIL)
     with pytest.raises(ValueError, match="below the minimum"):
         metrics(asked)
     got = metrics(asked, proxy=[False, True])
     assert got["minimum_tokens"] == asked and got["input_tokens"] == asked
     assert got["regret_tokens"] == 0
-    assert metrics(10**6, proxy=[False, False]) == metrics(10**6)
+    assert got["proxy_input_tokens"] == proxy_asked > 0
+    unproxied = metrics(10**6)
+    assert unproxied["proxy_input_tokens"] == 0
+    assert got["input_tokens"] + got["proxy_input_tokens"] == unproxied["input_tokens"]
+    assert metrics(10**6, proxy=[False, False]) == unproxied
     all_proxy = metrics(0, proxy=[True, True])
     assert all_proxy["minimum_tokens"] == 0 and all_proxy["input_tokens"] == 0
     assert all_proxy["regret_tokens"] == 0
+    assert all_proxy["proxy_input_tokens"] == asked + proxy_asked
+    assert all_proxy["proxy_input_tokens"] == unproxied["input_tokens"]
+
+
+def test_proxy_input_tokens_ignore_non_predicate_operators(monkeypatch):
+    monkeypatch.setattr("quail_b.minimum.load_tokenizer", lambda _: _encode)
+    spec = _spec(
+        "TEST-PROXY-CLASSIFY",
+        "one filter then one classification",
+        Classify(Filter(Scan("docs", "d", "body"), "useful {0}"),
+                 "tone of {0}", ("calm", "angry"), "tone"),
+        ("d", "d.tone"),
+    )
+    corpus = {"docs": pa.table({"id": ["a", "b"], "body": ["alpha", "beta"]})}
+    pieces = {
+        "tokenizer": "test", "preamble": PRE,
+        "filters": [{"id": "filter-1", "tail": QUESTION}],
+        "classifies": [{"id": "classify-1", "tail": CLASSIFY_TAIL}],
+    }
+    output = RunOutput(
+        {"filter-1": pa.table({
+            "d": ["a", "b"], "answer": [True, False], "proxy": [False, True]})},
+        {}, pa.table({"d": ["a"], "tone": ["calm"]}),
+        runtime_s=1.0, measurements={"fresh_tokens": 10**6},
+        prompt_pieces=pieces,
+        classify_answers={"classify-1": pa.table({"d": ["a"], "label": ["calm"]})})
+    got = token_metrics(spec, output, corpus)
+    assert got["proxy_input_tokens"] == len(PRE) + 4 + len(QUESTION)
+    assert got["input_tokens"] == (
+        len(PRE) + 5 + len(QUESTION) + len(PRE) + 5 + len(CLASSIFY_TAIL))
 
 
 def test_partner_trie_size_matches_the_trie_of_any_subset():
@@ -383,12 +423,12 @@ def test_token_metrics_record_fresh_tokens_without_prompt_pieces():
     assert token_metrics(spec, output, {}) == {
         "input_tokens": 50,
         "fresh_tokens": 40, "minimum_tokens": None, "regret_tokens": None,
-        "regret_approximate": False,
+        "regret_approximate": False, "proxy_input_tokens": None,
     }
     assert token_metrics(spec, _filter_output(), {}) == {
         "input_tokens": None,
         "fresh_tokens": None, "minimum_tokens": None, "regret_tokens": None,
-        "regret_approximate": False,
+        "regret_approximate": False, "proxy_input_tokens": None,
     }
 
 
@@ -462,6 +502,7 @@ def test_input_tokens_do_not_count_recomputed_kv(monkeypatch):
         "minimum_tokens": round(
             counts[0]["minimum_tokens"] * reported / counts[0]["input_tokens"]),
         "regret_tokens": 0, "regret_approximate": True,
+        "proxy_input_tokens": 0,
     }
 
 
@@ -595,7 +636,7 @@ def test_token_metrics_count_label_reading_as_regret(monkeypatch):
     assert metrics({"fresh_tokens": prompt + 3}) == {
         "input_tokens": prompt, "fresh_tokens": prompt + 3,
         "minimum_tokens": prompt, "regret_tokens": 3,
-        "regret_approximate": False}
+        "regret_approximate": False, "proxy_input_tokens": 0}
     with pytest.raises(ValueError, match="classify answers"):
         metrics({"fresh_tokens": prompt}, classify_answers=None)
 

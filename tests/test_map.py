@@ -396,7 +396,8 @@ def test_map_regret_excludes_required_decode_inputs(
     assert minimum.token_metrics(spec, output, tables) == {
         "input_tokens": prompt, "fresh_tokens": prompt + decode + extra,
         "minimum_tokens": prompt + decode, "regret_tokens": extra,
-        "regret_approximate": reported_input is not None}
+        "regret_approximate": reported_input is not None,
+        "proxy_input_tokens": 0}
     pieces = minimum.validate_prompt_pieces(spec, output.prompt_pieces)
     documents = minimum.DocumentTokens(tables, minimum.load_tokenizer("test"))
     assert minimum.minimum_input_tokens(
@@ -414,7 +415,8 @@ def test_empty_map_answer_table_needs_no_tokens(monkeypatch):
             ("r", pa.string()), ("answer", pa.string())]))})
     assert minimum.token_metrics(spec, output, tables) == {
         "input_tokens": 0, "fresh_tokens": 0, "minimum_tokens": 0,
-        "regret_tokens": 0, "regret_approximate": False}
+        "regret_tokens": 0, "regret_approximate": False,
+        "proxy_input_tokens": 0}
 
 
 @pytest.mark.parametrize("ids", [("map-99",), ("map-1", "map-1")])
