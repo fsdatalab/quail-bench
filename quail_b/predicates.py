@@ -233,9 +233,8 @@ PREDICATES = (
         source_policy="cuad_annotation"),
 )
 
-# Classification predicates. Their labels are not in the published
-# collections yet, so they stay out of PREDICATES, which the labeling
-# pass requires every collection to cover.
+# Classification predicates stay separate from PREDICATES, which holds
+# filter and join predicates.
 CLASSIFY_PREDICATES = (
     PredicateSpec(
         "quailb.imdb.review.sentiment", "imdb", "review_sentiment",

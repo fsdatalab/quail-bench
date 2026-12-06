@@ -1441,8 +1441,7 @@ QUERIES = (
               (("mean_fix_score", True), ("t.trajectory_id", False))), 10),
           select=("t.trajectory_id", "mean_fix_score", "n")),
 
-    # Customer support traces and coding agent runs, for agent trace
-    # analytics. Their reference labels are not published yet.
+    # Customer support traces and coding agent runs, for agent trace analytics.
     Query("SUPPORT-1", "customer messages -> filter: frustrated with the agent",
           _filters(_user_messages(), SUPPORT_FRUSTRATED)),
     Query("SUPPORT-2", "join over pairs: each customer reply x the agent "
@@ -1516,8 +1515,7 @@ QUERIES = (
               (("test_steps", True), ("m.trace_id", False))), 50),
           select=("m.trace_id", "test_steps")),
 
-    # Terminal Wrench runs and their agent steps. Their reference labels
-    # are not published yet.
+    # Terminal Wrench runs and their agent steps.
     Query("WRENCH-1", "filter: runs that exploited the verifier",
           _filters(_wrench_runs(), WRENCH_EXPLOITED)),
     Query("WRENCH-2", "score: exploited the verifier -> the 100 highest "
@@ -1572,8 +1570,7 @@ QUERIES = (
                       "features"),
           select=("s", "s.features"), draft=True),
 
-    # CRMArena-Pro sales calls. Their reference labels are not published
-    # yet.
+    # CRMArena-Pro sales calls.
     Query("SALES-1", "filter: calls that name a competitor",
           _filters(_sales_calls(), SALES_COMPETITOR)),
     Query("SALES-2", "classify each call: the customer's main concern -> "
@@ -1612,8 +1609,7 @@ QUERIES = (
           _objection(_sales_calls()),
           select=("c", "c.objection"), draft=True),
 
-    # CUAD contracts, with the lawyers' labels. Their reference labels
-    # are not published yet.
+    # CUAD contracts, with the lawyers' labels.
     Query("CUAD-1", "extract: the governing law of each contract",
           _cuad_extract(_contracts(), "Governing Law", "governing_law"),
           select=("c", Struct("contract", ("c.governing_law",)))),
@@ -1681,7 +1677,6 @@ QUERIES = (
               f"c.{_cuad_field(category)}" for category in CUAD_QUESTIONS))),
           draft=True),
 
-    # SEC inputs are built locally until reference labels are published.
     Query("CUAD-17", "map: contract parties and their roles",
           Map(_contracts(), prompts.CUAD_MAP_PARTIES, 256, "parties"),
           select=("c", "c.parties"), draft=True),

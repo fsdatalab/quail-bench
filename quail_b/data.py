@@ -1,10 +1,10 @@
 """The QUAIL-B document sets: pinned sources, sampling, and identity.
 
-Eight document sets by default (IMDB, BioDEX, FEVER, LePaRD, SWE-Next
+Ten default document collections (IMDB, BioDEX, FEVER, LePaRD, SWE-Next
 agent trace snapshots, tau-bench support traces, SWE-rebench issue runs,
-and Terminal Wrench runs) plus the optional PrivacyPolicies set. Every table is sampled
-from a pinned upstream revision with one seed, so a scale factor names
-one exact corpus.
+Terminal Wrench runs, CRMArena-Pro sales calls, and CUAD contracts) plus
+the optional PrivacyPolicies set. Every table is sampled from a pinned
+upstream revision with one seed, so a scale factor names one exact corpus.
 """
 
 import hashlib

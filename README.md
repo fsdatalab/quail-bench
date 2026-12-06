@@ -209,7 +209,7 @@ lists the queries that use it.
 | SWE-rebench | RUNS-1 to RUNS-4 | `issue_runs`, `issue_messages` | Repeated coding agent runs of one issue |
 | Terminal Wrench | WRENCH-1 to WRENCH-5 | `wrench_runs`, `wrench_steps` | Reward hacking in terminal agent runs |
 | CRMArena-Pro | SALES-1 to SALES-5 | `sales_calls` | Sales calls about B2B and B2C deals |
-| CUAD | CUAD-1 to CUAD-16 | `contracts`, `clause_types` | Clauses of commercial contracts, labeled by lawyers |
+| CUAD | CUAD-1 to CUAD-15 | `contracts`, `clause_types` | Clauses of commercial contracts, labeled by lawyers |
 
 Within each dataset, the first queries have a single filter or join. Later
 queries chain filters, filter both join inputs, scan one table under two
@@ -277,7 +277,7 @@ Label length follows from the list, from one token for sentiment to eleven
 for an organ class under the Qwen3 tokenizer. IMDB-14, LEP-6, and AGENT-4
 have labels that start with the same words, as category names often do.
 
-IMDB-15 is the one query that classifies joined rows. It joins each negative
+IMDB-15 (along with SUPPORT-3) classifies joined rows. It joins each negative
 or mixed review with the movie aspects the review discusses. It then labels
 each (review, aspect) row with the review's sentiment toward that aspect. For
 example, the row of a review and the aspect "the acting" gets one of

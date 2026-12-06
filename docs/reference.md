@@ -380,7 +380,7 @@ ai_classify(prompt, anchor, partner, labels, descriptions) -> string
 - The label column belongs to the anchor's relation.
 - An IN-list filter cannot test its label column.
 
-IMDB-15 is the only query that classifies joined rows. Its plan has this
+IMDB-15 and SUPPORT-3 classify joined rows. IMDB-15 has this
 operator tree:
 
 ```text
