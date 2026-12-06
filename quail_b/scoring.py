@@ -689,25 +689,67 @@ def implied_rows_mask(rows: pa.Table, survivors: dict, relations: list,
     return mask
 
 
+def can_score_from_answers(spec: QuerySpec, output: RunOutput) -> bool:
+    """Return whether the run can be scored from its answers without rows.
+
+    A non-relational query whose selected columns hold every joined alias
+    and the base alias scores from its answers alone when the output
+    supplies every answer table its operators require.
+    """
+    info = spec.info
+    if info.relational:
+        return False
+    selected = {name.split(".")[0] for name in info.select}
+    joined = {
+        alias for join in info.joins for alias in join.relations
+    }
+    if not joined <= selected or info.base_alias not in selected:
+        return False
+    if output.filter_answers is None or output.join_answers is None:
+        return False
+    if any(output.filter_answers.get(op.id) is None for op in info.filters):
+        return False
+    if any(output.join_answers.get(op.id) is None for op in info.joins):
+        return False
+    if info.classifies and (
+            output.classify_answers is None
+            or any(output.classify_answers.get(op.id) is None
+                   for op in info.classifies)):
+        return False
+    if info.extracts and (
+            output.extract_answers is None
+            or any(output.extract_answers.get(op.id) is None
+                   for op in selected_extracts(spec))):
+        return False
+    if info.sae_features and (
+            output.features_answers is None
+            or any(output.features_answers.get(op.id) is None
+                   for op in selected_features(spec))):
+        return False
+    if info.maps:
+        if output.map_answers is None:
+            return False
+        maps = {(op.relation, op.output): op.id for op in info.maps}
+        required = {op.id for op in selected_maps(spec)} | {
+            maps[(test.relation, test.output)] for test in info.starts_withs
+        }
+        if any(output.map_answers.get(op_id) is None for op_id in required):
+            return False
+    return True
+
+
 def scores_from_answers(spec: QuerySpec, output: RunOutput, corpus_rows):
     """Return (survivors, relations) when the answers can score the rows.
 
     That needs every answer the query produces, and the selected columns
     must hold every joined alias, so that a row is a join tuple.
     """
-    answers = answer_relations(
+    if not can_score_from_answers(spec, output):
+        return None
+    return answer_relations(
         spec, output.filter_answers, output.join_answers, corpus_rows,
         output.classify_answers, output.extract_answers,
         output.features_answers, output.map_answers)
-    if answers is None:
-        return None
-    selected = {name.split(".")[0] for name in spec.info.select}
-    joined = {
-        alias for join in spec.info.joins for alias in join.relations
-    }
-    if not joined <= selected or spec.info.base_alias not in selected:
-        return None
-    return answers
 
 
 def reference_answer(ground_truth, template: str, ids: tuple[str, ...]) -> bool:
