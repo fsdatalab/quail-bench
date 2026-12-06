@@ -306,6 +306,45 @@ def test_token_metrics_leave_out_rows_answered_by_a_proxy(monkeypatch):
     assert metrics(10**6, proxy=[False, False]) == metrics(10**6)
 
 
+def test_token_metrics_leave_out_join_rows_answered_by_a_proxy(monkeypatch):
+    monkeypatch.setattr("quail_b.minimum.load_tokenizer", lambda _: _encode)
+    spec = _spec(
+        "TEST-JOIN-PROXY",
+        "one join",
+        Join(Scan("docs", "d", "body"), Scan("aspects", "a", "name"),
+             ("d", "a"), "{0} mentions {1}"),
+    )
+    corpus = {
+        "docs": pa.table({"id": ["a", "b"], "body": ["alpha", "beta"]}),
+        "aspects": pa.table({"id": ["x", "y"], "name": ["aa", "bb"]}),
+    }
+    pieces = {
+        "tokenizer": "test", "preamble": PRE,
+        "joins": [{"id": "join-1", "anchor": "d", "frame": FRAME,
+                   "label": LABEL, "tail": TAIL}],
+    }
+
+    def metrics(fresh, proxy=None):
+        table = {"d": ["a", "b"], "a": ["x", "y"], "answer": [True, False]}
+        if proxy is not None:
+            table["proxy"] = proxy
+        return token_metrics(spec, RunOutput(
+            {}, {"join-1": pa.table(table)}, pa.table({"d": ["a"], "a": ["x"]}),
+            runtime_s=1.0, measurements={"fresh_tokens": fresh},
+            prompt_pieces=pieces), corpus)
+
+    asked = len(PRE) + 5 + len(FRAME) + len(LABEL) + 2 + len(TAIL)
+    with pytest.raises(ValueError, match="below the minimum"):
+        metrics(asked)
+    got = metrics(asked, proxy=[False, True])
+    assert got["minimum_tokens"] == asked and got["input_tokens"] == asked
+    assert got["regret_tokens"] == 0
+    assert metrics(10**6, proxy=[False, False]) == metrics(10**6)
+    all_proxy = metrics(0, proxy=[True, True])
+    assert all_proxy["minimum_tokens"] == 0 and all_proxy["input_tokens"] == 0
+    assert all_proxy["regret_tokens"] == 0
+
+
 def test_partner_trie_size_matches_the_trie_of_any_subset():
     rng = random.Random(0)
     table = ("notes", "text")

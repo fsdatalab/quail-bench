@@ -336,7 +336,8 @@ produces different tables for the same query.
   the engine answered without its model, for example with an embedding or a
   smaller model. QUAIL-B scores these answers as usual, but leaves them out
   of input and minimum tokens. Without the column, every tuple counts as
-  asked of the model.
+  asked of the model. `proxy` is only honored on filter and join answer
+  tables.
 - Return a table for some operators to score only those operators.
 - Return a table for every operator to enable the checks and metrics below.
   Use `{}` for a query with zero operators of one kind, and `None` to omit a
