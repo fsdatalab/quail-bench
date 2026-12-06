@@ -337,9 +337,13 @@ def _validate_output(spec, output, tables):
     def validate_labels(table, names):
         for name in names:
             column = table[name]
-            if column.null_count or not pa.types.is_string(column.type):
+            if column.null_count or not (
+                    pa.types.is_string(column.type)
+                    or pa.types.is_large_string(column.type)):
                 raise ValueError("labels must be non-null strings")
-            allowed = pa.array(label_names[name].labels, pa.string())
+            if not table.num_rows:
+                continue
+            allowed = pa.array(label_names[name].labels, column.type)
             if not pc.all(pc.is_in(column, value_set=allowed)).as_py():
                 raise ValueError(
                     f"a {name} label is not one of the query's labels")
@@ -405,7 +409,6 @@ def _validate_output(spec, output, tables):
                     "struct<feature: int32, strength: float32>")
 
     def rows_follow_features(rows):
-        # a returned feature list is the one the engine's answer table holds
         for operator in returned_features:
             table = (output.features_answers or {}).get(operator.id)
             if table is None:
@@ -434,7 +437,6 @@ def _validate_output(spec, output, tables):
                     f"{name} must be a struct of string answers named {fields}")
 
     def rows_follow_extracts(rows):
-        # a returned answer is the one the engine's answer table holds
         for operator in returned_answers:
             table = (output.extract_answers or {}).get(operator.id)
             if table is None:
@@ -458,7 +460,21 @@ def _validate_output(spec, output, tables):
                     f"a returned {struct}.{operator.output} answer differs "
                     "from the engine's answer table")
 
+    def validate_rows(rows):
+        validate_ids(rows, selected)
+        if rows.num_rows:
+            validate_labels(rows, returned)
+        validate_answers(rows)
+        rows_follow_extracts(rows)
+        validate_feature_lists(
+            rows, [name for name in columns if name in feature_columns])
+        rows_follow_features(rows)
+        validate_map_strings(
+            rows, [name for name in columns if name in map_columns])
+        rows_follow_maps(rows)
+
     answers = scores_from_answers(spec, output, tables)
+    rows_to_check = output.rows
     if spec.info.relational:
         if output.rows is None:
             raise ValueError("a relational query's run must include its rows")
@@ -470,12 +486,6 @@ def _validate_output(spec, output, tables):
             raise ValueError(
                 f"the engine returned {output.rows.num_rows:,} rows for a "
                 f"fetch of {fetch.count:,}")
-        validate_ids(output.rows, selected)
-        validate_answers(output.rows)
-        rows_follow_extracts(output.rows)
-        validate_feature_lists(
-            output.rows, [name for name in columns if name in feature_columns])
-        rows_follow_features(output.rows)
     elif output.rows is None:
         # a saved run rescored from its answers: its rows were checked
         # when they were saved
@@ -484,16 +494,7 @@ def _validate_output(spec, output, tables):
     elif set(output.rows.column_names) != set(columns):
         raise ValueError("output columns must match the query's selected "
                          "aliases and label columns")
-    elif answers is None:
-        validate_ids(output.rows, selected)
-        if output.rows.num_rows:
-            validate_labels(output.rows, returned)
-        validate_answers(output.rows)
-        rows_follow_extracts(output.rows)
-        validate_feature_lists(
-            output.rows, [name for name in columns if name in feature_columns])
-        rows_follow_features(output.rows)
-    else:
+    elif answers is not None:
         # a traced run's rows are implied by its answers: the count must
         # agree, and a sample of the rows must all be implied; the
         # answer tables below get the full checks
@@ -503,26 +504,20 @@ def _validate_output(spec, output, tables):
             raise ValueError(
                 f"the engine returned {output.rows.num_rows:,} rows but its "
                 f"answers imply {implied:,}")
-        sample = _sample_rows(output.rows, ROW_SAMPLE)
-        validate_ids(sample, selected)
-        mask = implied_rows_mask(
-            pa.table({name: sample[name].cast(pa.string())
-                      for name in columns
-                      if name not in structs and name not in feature_columns
-                      and name not in map_columns}),
-            survivors, relations, spec,
-            answer_labels(spec, output.classify_answers))
-        if not (pc.all(mask).as_py() if sample.num_rows else True):
-            raise ValueError("a returned row is not implied by the answers")
-        validate_answers(sample)
-        rows_follow_extracts(sample)
-        validate_feature_lists(
-            sample, [name for name in columns if name in feature_columns])
-        rows_follow_features(sample)
-    if output.rows is not None:
-        validate_map_strings(
-            output.rows, [name for name in columns if name in map_columns])
-        rows_follow_maps(output.rows)
+        rows_to_check = _sample_rows(output.rows, ROW_SAMPLE)
+    if rows_to_check is not None:
+        validate_rows(rows_to_check)
+        if not spec.info.relational and answers is not None:
+            survivors, relations = answers
+            mask = implied_rows_mask(
+                pa.table({name: rows_to_check[name].cast(pa.string())
+                          for name in columns
+                          if name not in structs and name not in feature_columns
+                          and name not in map_columns}),
+                survivors, relations, spec,
+                answer_labels(spec, output.classify_answers))
+            if not (pc.all(mask).as_py() if rows_to_check.num_rows else True):
+                raise ValueError("a returned row is not implied by the answers")
     filters = {
         filter_spec.id: filter_spec for filter_spec in spec.info.filters
     }
