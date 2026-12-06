@@ -596,11 +596,17 @@ def _score(spec, output, suite, gpu_count, gpu_hourly_rate_usd, tokens=None):
     metrics["input_tokens_per_second"] = (
         metrics["input_tokens"] / seconds
         if metrics["input_tokens"] is not None and seconds else None)
+    metrics["output_tokens_per_second"] = (
+        metrics["output_tokens"] / seconds
+        if metrics["output_tokens"] is not None and seconds else None)
     if gpu_hourly_rate_usd is not None:
         metrics["cost_usd"] = seconds / 3600 * gpu_count * gpu_hourly_rate_usd
     metrics["cost_usd_per_million_input_tokens"] = (
         metrics["cost_usd"] / metrics["input_tokens"] * 1e6
         if metrics["cost_usd"] is not None and metrics["input_tokens"] else None)
+    metrics["cost_usd_per_million_output_tokens"] = (
+        metrics["cost_usd"] / metrics["output_tokens"] * 1e6
+        if metrics["cost_usd"] is not None and metrics["output_tokens"] else None)
     metrics["kv_regret_percent"] = (
         100 * metrics["regret_tokens"] / metrics["fresh_tokens"]
         if metrics["regret_tokens"] is not None and metrics["fresh_tokens"] else None)

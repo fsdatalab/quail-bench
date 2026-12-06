@@ -335,10 +335,11 @@ produces different tables for the same query.
 - A table may add a nonnull boolean `proxy` column. Set it true for a tuple
   the engine answered without its model, for example with an embedding or a
   smaller model. QUAIL-B scores these answers as usual, leaves them out of
-  `input_tokens`, `minimum_tokens`, and `regret_tokens`, and reports their
-  prompt input tokens separately in `proxy_input_tokens` (0 when no row is
-  marked as proxy). Without the column, every tuple counts as asked of the
-  model. `proxy` is only honored on filter and join answer tables.
+  `input_tokens`, `output_tokens`, `minimum_tokens`, and `regret_tokens`, and
+  reports their tokens separately in `proxy_input_tokens` and
+  `proxy_output_tokens` (0 when no row is marked as proxy). Without the
+  column, every tuple counts as asked of the model. `proxy` is only honored
+  on filter and join answer tables.
 - Return a table for some operators to score only those operators.
 - Return a table for every operator to enable the checks and metrics below.
   Use `{}` for a query with zero operators of one kind, and `None` to omit a
@@ -737,17 +738,20 @@ For each row in each map answer table, the minimum also adds
 the last must be fed back once as a decode input. Empty and single-token answers
 add zero. Count these decode inputs in `fresh_tokens` too: required generation
 is not KV waste. The decode contribution is per answered document and map;
-prompt prefixes still share KV as above.
+prompt prefixes still share KV as above. All `answer_tokens` of each map answer
+count toward `output_tokens`.
 
 ## Measurements
 
-`measurements` holds numbers the engine reports. QUAIL-B recognizes three keys:
+`measurements` holds numbers the engine reports. QUAIL-B recognizes five keys:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `evaluated_document_pairs` | nonnegative `int` | Pairs across all joins |
 | `fresh_tokens` | nonnegative `int` | Positions run through model forward passes |
 | `input_tokens` | nonnegative `int` | Full length of every evaluated prompt |
+| `output_tokens` | nonnegative `int` | Generated answer tokens across model-evaluated operators |
+| `proxy_output_tokens` | nonnegative `int` | Generated answer tokens for `proxy=true` filter and join rows |
 
 When every join has an answer table, QUAIL-B uses the sum of their row counts
 in place of `evaluated_document_pairs`.
@@ -756,6 +760,15 @@ in place of `evaluated_document_pairs`.
 positions read from KV. Report it when prompt pieces are unavailable. It
 enables input token throughput and cost per million input tokens. Minimum
 tokens and KV regret require `prompt_pieces`.
+
+`output_tokens` counts generated answer tokens across model-evaluated
+operators. Report it when prompt pieces are unavailable, or alongside prompt
+pieces when the engine generates tokens that differ from the answer-derived
+count (such as extra formatting or stop tokens). When reported, QUAIL-B uses
+the reported value for `output_tokens`, `output_tokens_per_second`, and
+`cost_usd_per_million_output_tokens`; unlike `input_tokens`, reporting
+`output_tokens` does not mark KV regret as approximate. `proxy_output_tokens`
+is accepted the same way for `proxy=true` filter and join rows.
 
 **Approximate KV regret.** Some engines, such as vLLM, tokenize each whole
 prompt as one string. Their token count can differ slightly from the count the
@@ -823,8 +836,9 @@ Prompt pieces require:
 - the same tokenizer and token layout used during execution, or a reported
   `input_tokens` total when the engine tokenized full prompts itself.
 
-QUAIL-B tokenizes the documents after execution and derives input tokens,
-minimum tokens, recomputed tokens, and KV regret.
+QUAIL-B tokenizes the documents and text answers after execution and derives
+input tokens, output tokens, proxy output tokens, minimum tokens, recomputed
+tokens, and KV regret.
 
 ## Metric requirements
 
@@ -840,9 +854,12 @@ minimum tokens, recomputed tokens, and KV regret.
 | Fresh tokens | `measurements["fresh_tokens"]` |
 | Input tokens and their throughput | Prompt pieces, or reported input tokens |
 | Proxy input tokens | All answer tables, prompt pieces, and fresh tokens |
+| Output tokens and their throughput | Prompt pieces and answer tables, or reported output tokens |
+| Proxy output tokens | Prompt pieces and filter/join answer tables, or reported proxy output tokens |
 | Minimum tokens and KV regret | All answer tables, prompt pieces, and fresh tokens |
 | GPU cost | `gpu_count` and `gpu_hourly_rate_usd` |
 | Cost per million input tokens | GPU cost and a positive input token count |
+| Cost per million output tokens | GPU cost and a positive output token count |
 
 A metric that lacks its data is `unavailable` in `report.md` and null in
 `run.json` and `measurements.parquet`. QUAIL-B never reports a missing count as
@@ -905,6 +922,7 @@ made.
 | Document throughput | Input documents divided by `runtime_s` |
 | Join throughput | Evaluated document pairs, summed across all joins, divided by `runtime_s` |
 | Input token throughput | Input tokens divided by `runtime_s` |
+| Output token throughput | Output tokens divided by `runtime_s` |
 
 ### Tokens and KV
 
@@ -912,6 +930,8 @@ made.
 | --- | --- |
 | Input tokens | Full evaluated prompts, including tokens served from KV |
 | Proxy input tokens | Full prompts of filter and join rows marked `proxy` |
+| Output tokens | Generated answer tokens across model-evaluated operators |
+| Proxy output tokens | Generated answer tokens for `proxy=true` filter and join rows |
 | Fresh tokens | Input positions processed by model forward passes |
 | Minimum tokens | Input positions required with an unlimited prefix KV cache |
 | Recomputed tokens | Fresh tokens minus minimum tokens |
@@ -923,6 +943,36 @@ Input tokens are the full length of every prompt that the plan evaluates. They
 include tokens that the engine serves from KV. Thus input tokens depend on
 which prompts the plan evaluates, not on how the engine computes them.
 Generated map answers are excluded from input tokens and input token throughput.
+
+#### Output tokens
+
+Output tokens count the generated answers across all model-evaluated operators.
+When derived from `prompt_pieces` and the answer tables, text answers are
+tokenized with `prompt_pieces["tokenizer"]` without special tokens, matching
+map decode-input tokenization. Each operator counts per evaluated row:
+
+| Operator | Output tokens per model-evaluated row |
+| --- | --- |
+| `ai_filter` | `1` (the single `TRUE`/`FALSE` decision token after `ANSWER:`) |
+| `ai_join` | `1` (the single `TRUE`/`FALSE` decision token after `ANSWER:`) |
+| `ai_score` | `1` (the single `TRUE`/`FALSE` belief step after `ANSWER:`) |
+| `ai_classify` | Token count of the chosen `label` string |
+| `ai_extract` | Token count of the `answer` string, or of `"none"` when `answer` is null |
+| `ai_map` | Token count of the `answer` string (`0` for an empty string) |
+| `ai_sae_features` | `0` (reads prompt activations with no answer cue) |
+
+Every evaluated row counts independently, even when two rows share document
+text. Rows marked `proxy=true` in filter or join answer tables are excluded
+from `output_tokens`. If the engine reports `measurements["output_tokens"]`,
+QUAIL-B uses that count directly.
+
+#### Proxy output tokens
+
+Proxy output tokens count generated answers for filter and join rows marked
+`proxy=true` (`1` token per `proxy=true` row, left out of `output_tokens`).
+Tables without a `proxy` column contribute `0` when derived from prompt pieces
+and complete filter and join answer tables. If the engine reports
+`measurements["proxy_output_tokens"]`, QUAIL-B uses that count directly.
 
 #### Fresh tokens
 
@@ -991,6 +1041,7 @@ of 80 tokens has 20 recomputed tokens and a KV regret of 20%.
 ```text
 GPU cost = runtime_s / 3600 * gpu_count * gpu_hourly_rate_usd
 cost per million input tokens = GPU cost / input tokens * 1,000,000
+cost per million output tokens = GPU cost / output tokens * 1,000,000
 ```
 
 ## Run records and rescoring

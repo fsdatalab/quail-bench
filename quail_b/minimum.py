@@ -34,6 +34,13 @@ using the answer table and the same tokenizer as the documents. Empty and
 single-token answers add no decode inputs. Prompt-piece accounting stays
 prompt-only.
 
+Output tokens count generated answers across operators using the same
+tokenizer without special tokens: one token per filter, join, or score row,
+the tokenized label for classifications, the tokenized span (or `"none"` when
+null) for extractions, the tokenized text for maps, and zero for SAE feature
+calls. Filter and join rows marked `proxy=True` are excluded from
+`output_tokens` and reported separately as `proxy_output_tokens`.
+
 The engine reports the prompt pieces it used as token ids (see
 `validate_prompt_pieces`); the documents are tokenized here with the
 tokenizer the pieces name, after the run, so nothing is tracked while
@@ -50,6 +57,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from quail_b.data import _ids
+from quail_b.rendering import EXTRACT_NONE
 
 
 @dataclass
@@ -585,22 +593,13 @@ def _merged_by_text(records, documents) -> dict:
     return merged
 
 
-def _fresh_tokens(measurements) -> int | None:
-    if "fresh_tokens" not in measurements:
+def _nonnegative_int(measurements, key) -> int | None:
+    if key not in measurements:
         return None
-    fresh = measurements["fresh_tokens"]
-    if isinstance(fresh, bool) or not isinstance(fresh, int) or fresh < 0:
-        raise ValueError("fresh_tokens must be a nonnegative integer")
-    return fresh
-
-
-def _reported_input_tokens(measurements) -> int | None:
-    if "input_tokens" not in measurements:
-        return None
-    total = measurements["input_tokens"]
-    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
-        raise ValueError("input_tokens must be a nonnegative integer")
-    return total
+    value = measurements[key]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{key} must be a nonnegative integer")
+    return value
 
 
 def _model_answers(answers) -> dict:
@@ -636,6 +635,88 @@ def _proxy_input_tokens(spec, pieces, filter_answers, join_answers,
         _proxy_answers(filter_answers),
         _proxy_answers(join_answers),
         documents)
+
+
+def _text_tokens(column, tokenizer) -> int:
+    """Count tokens across a non-null string column without special tokens."""
+    if not len(column):
+        return 0
+    indices, unique = _encoded(column)
+    lengths = np.fromiter(
+        (len(tokens) for tokens in tokenizer(unique.to_pylist())),
+        dtype=np.int64,
+        count=len(unique),
+    )
+    counts = np.bincount(indices, minlength=len(unique))
+    return int(np.dot(counts, lengths))
+
+
+def output_tokens(spec, filter_answers, join_answers,
+                  documents: DocumentTokens,
+                  classify_answers=None, score_answers=None,
+                  extract_answers=None, features_answers=None,
+                  map_answers=None) -> int | None:
+    """Count generated answer tokens, or return None for missing answer tables.
+
+    Counts one token per filter, join, or score row; the tokenized `label` for
+    classifications; the tokenized `answer` (or `EXTRACT_NONE` when null) for
+    extractions; the tokenized `answer` for maps; and zero for SAE feature
+    calls. Text answers are tokenized with `documents.tokenizer` without
+    special tokens.
+    """
+    total = 0
+    for operator in spec.info.filters:
+        table = (filter_answers or {}).get(operator.id)
+        if table is None:
+            return None
+        total += len(table)
+    for operator in spec.info.joins:
+        table = (join_answers or {}).get(operator.id)
+        if table is None:
+            return None
+        total += len(table)
+    for operator in spec.info.classifies:
+        table = (classify_answers or {}).get(operator.id)
+        if table is None:
+            return None
+        total += _text_tokens(table.column("label"), documents.tokenizer)
+    for operator in spec.info.scores:
+        table = (score_answers or {}).get(operator.id)
+        if table is None:
+            return None
+        total += len(table)
+    for operator in spec.info.extracts:
+        table = (extract_answers or {}).get(operator.id)
+        if table is None:
+            return None
+        column = pc.fill_null(
+            pc.cast(table.column("answer"), pa.string()), EXTRACT_NONE)
+        total += _text_tokens(column, documents.tokenizer)
+    for operator in spec.info.sae_features:
+        table = (features_answers or {}).get(operator.id)
+        if table is None:
+            return None
+    for operator in spec.info.maps:
+        table = (map_answers or {}).get(operator.id)
+        if table is None:
+            return None
+        total += _text_tokens(table.column("answer"), documents.tokenizer)
+    return total
+
+
+def proxy_output_tokens(spec, filter_answers, join_answers) -> int | None:
+    """Count output tokens for `proxy=True` filter and join rows."""
+    total = 0
+    for operators, answers in (
+            (spec.info.filters, filter_answers),
+            (spec.info.joins, join_answers)):
+        for operator in operators:
+            table = (answers or {}).get(operator.id)
+            if table is None:
+                return None
+            if "proxy" in table.column_names:
+                total += int(pc.sum(table.column("proxy")).as_py() or 0)
+    return total
 
 
 def input_tokens(spec, pieces, filter_answers, join_answers,
@@ -721,23 +802,26 @@ def input_tokens(spec, pieces, filter_answers, join_answers,
 def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
     """Compute token metrics from the most detailed data the engine provides.
 
-    - With prompt pieces, derive input and minimum tokens from the answer
-      tables. Fresh tokens are required. Regret is fresh minus minimum.
+    - With prompt pieces, derive input, output, proxy output, and minimum
+      tokens from the answer tables. Fresh tokens are required. Regret is
+      fresh minus minimum.
     - With prompt pieces and an engine input-token total, the engine
       tokenized each full prompt itself, so its tokens can differ from the
       pieces where two pieces meet. The prompt minimum is scaled by the
       engine total over the piece total; map decode inputs are not scaled.
-      Regret is floored at zero, and
-      `regret_approximate` is True.
-    - Without prompt pieces, use the engine's input-token total. Minimum
-      and regret are unavailable because a total does not describe prefixes.
-    - A missing answer table makes input tokens unavailable. An empty answer
-      table contributes zero input tokens.
+      Regret is floored at zero, and `regret_approximate` is True.
+    - An engine-reported `output_tokens` or `proxy_output_tokens` in
+      `measurements` is used in place of the answer-derived count.
+    - Without prompt pieces, use any engine-reported totals. Minimum and
+      regret are unavailable because a total does not describe prefixes.
+    - A missing answer table makes derived input and output counts
+      unavailable. An empty answer table contributes zero tokens.
     - A filter or join row whose `proxy` column is true was answered without
-      the model, so it is left out of `input_tokens`, `minimum_tokens`, and
-      `regret_tokens`, and its prompt input tokens are reported separately
-      in `proxy_input_tokens` (0 when no rows are marked as proxy, or None
-      without prompt pieces).
+      the model, so it is left out of `input_tokens`, `output_tokens`,
+      `minimum_tokens`, and `regret_tokens`, and its tokens are reported
+      separately in `proxy_input_tokens` and `proxy_output_tokens` (0 when no
+      rows are marked as proxy, or None without prompt pieces unless reported
+      in `measurements`).
 
     Args:
         spec: The query.
@@ -746,12 +830,22 @@ def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
         stores: Tokenizer name -> DocumentTokens, kept across the
             queries of one run so each document is tokenized once.
     """
-    fresh = _fresh_tokens(output.measurements)
-    reported_input = _reported_input_tokens(output.measurements)
+    fresh = _nonnegative_int(output.measurements, "fresh_tokens")
+    reported_input = _nonnegative_int(output.measurements, "input_tokens")
+    reported_output = _nonnegative_int(output.measurements, "output_tokens")
+    reported_proxy_output = _nonnegative_int(
+        output.measurements, "proxy_output_tokens")
     if output.prompt_pieces is None:
-        return {"input_tokens": reported_input, "fresh_tokens": fresh,
-                "minimum_tokens": None, "regret_tokens": None,
-                "regret_approximate": False, "proxy_input_tokens": None}
+        return {
+            "input_tokens": reported_input,
+            "output_tokens": reported_output,
+            "fresh_tokens": fresh,
+            "minimum_tokens": None,
+            "regret_tokens": None,
+            "regret_approximate": False,
+            "proxy_input_tokens": None,
+            "proxy_output_tokens": reported_proxy_output,
+        }
     if fresh is None:
         raise ValueError("prompt pieces need a fresh_tokens measurement")
     if output.filter_answers is None or output.join_answers is None:
@@ -781,23 +875,38 @@ def token_metrics(spec, output, corpus_rows, stores=None) -> dict:
     piece_input = input_tokens(spec, pieces, *answers)
     proxy_input = _proxy_input_tokens(
         spec, pieces, output.filter_answers, output.join_answers, stores[name])
+    total_output = (reported_output if reported_output is not None
+                    else output_tokens(spec, *answers))
+    total_proxy_output = (
+        reported_proxy_output if reported_proxy_output is not None
+        else proxy_output_tokens(
+            spec, output.filter_answers, output.join_answers))
     minimum = prompt_minimum + decode_tokens
     if reported_input is not None:
         if piece_input:
             minimum = round(prompt_minimum * reported_input / piece_input)
             minimum += decode_tokens
-        return {"input_tokens": reported_input, "fresh_tokens": fresh,
-                "minimum_tokens": minimum,
-                "regret_tokens": max(fresh - minimum, 0),
-                "regret_approximate": True,
-                "proxy_input_tokens": proxy_input}
+        return {
+            "input_tokens": reported_input,
+            "output_tokens": total_output,
+            "fresh_tokens": fresh,
+            "minimum_tokens": minimum,
+            "regret_tokens": max(fresh - minimum, 0),
+            "regret_approximate": True,
+            "proxy_input_tokens": proxy_input,
+            "proxy_output_tokens": total_proxy_output,
+        }
     if fresh < minimum:
         raise ValueError(
             f"fresh_tokens ({fresh}) is below the minimum the requests need "
             f"({minimum})")
     return {
         "input_tokens": piece_input,
-        "fresh_tokens": fresh, "minimum_tokens": minimum,
-        "regret_tokens": fresh - minimum, "regret_approximate": False,
+        "output_tokens": total_output,
+        "fresh_tokens": fresh,
+        "minimum_tokens": minimum,
+        "regret_tokens": fresh - minimum,
+        "regret_approximate": False,
         "proxy_input_tokens": proxy_input,
+        "proxy_output_tokens": total_proxy_output,
     }

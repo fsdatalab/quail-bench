@@ -96,6 +96,9 @@ def test_join_runs_at_all_scales_and_report_cli(tmp_path):
         assert metrics["input_rows"] == {"r": 2, "a": 1}
         assert metrics["input_tokens"] is None
         assert metrics["input_tokens_per_second"] is None
+        assert metrics["output_tokens"] is None
+        assert metrics["output_tokens_per_second"] is None
+        assert metrics["proxy_output_tokens"] is None
         assert metrics["fresh_tokens"] is None
         assert metrics["minimum_tokens"] is None
         assert metrics["regret_tokens"] is None
@@ -103,6 +106,7 @@ def test_join_runs_at_all_scales_and_report_cli(tmp_path):
         assert metrics["document_pairs_per_second"] == 1.0
         assert metrics["cost_usd"] == 0.004
         assert metrics["cost_usd_per_million_input_tokens"] is None
+        assert metrics["cost_usd_per_million_output_tokens"] is None
         assert metrics["kv_regret_percent"] is None
         assert metrics["accuracy"]["output_accuracy"]["exact_match"]
         plan_path = destination / "IMDB-4/plan.substrait"
@@ -167,11 +171,16 @@ def test_prompt_pieces_give_the_minimum_and_the_regret(
     assert metrics["minimum_tokens"] == minimum
     assert metrics["input_tokens"] == 65
     assert metrics["input_tokens_per_second"] == 32.5
+    assert metrics["output_tokens"] == 6
+    assert metrics["output_tokens_per_second"] == 3.0
+    assert metrics["proxy_output_tokens"] == 0
     assert metrics["regret_tokens"] == 1000 - minimum
     cost = None if hourly_rate is None else 2 / 3600 * 2 * hourly_rate
     cost_per_million = None if cost is None else cost / 65 * 1e6
+    cost_per_million_output = None if cost is None else cost / 6 * 1e6
     regret_percent = 100 * (1000 - minimum) / 1000
     assert metrics["cost_usd_per_million_input_tokens"] == cost_per_million
+    assert metrics["cost_usd_per_million_output_tokens"] == cost_per_million_output
     assert metrics["kv_regret_percent"] == regret_percent
     assert loaded == ["test-tokenizer"]
     saved = json.loads((destination / "IMDB-4/prompt_pieces.json").read_text())
@@ -184,6 +193,8 @@ def test_prompt_pieces_give_the_minimum_and_the_regret(
     assert table.to_pylist()[0] == {
         "query": "IMDB-4", "runtime_s": 2.0, "fresh_tokens": 1000,
         "input_tokens": 65, "input_tokens_per_second": 32.5,
+        "output_tokens": 6, "output_tokens_per_second": 3.0,
+        "proxy_output_tokens": 0,
         "minimum_tokens": minimum, "regret_tokens": 1000 - minimum,
         "regret_approximate": False, "proxy_input_tokens": 0,
         "evaluated_document_pairs": 2, "input_rows": 3,
@@ -194,13 +205,18 @@ def test_prompt_pieces_give_the_minimum_and_the_regret(
         "predicted_rows": 2, "expected_rows": 2, "matching_rows": 2,
         "cost_usd": cost,
         "cost_usd_per_million_input_tokens": cost_per_million,
+        "cost_usd_per_million_output_tokens": cost_per_million_output,
         "kv_regret_percent": regret_percent,
     }
     assert "| IMDB-4 | r: 2, a: 1 | 65 | 1000 |" in (
         destination / "report.md").read_text()
 
     report_text = (destination / "report.md").read_text()
-    assert "$/million input tokens | KV regret (%)" in report_text
+    assert (
+        "Input tokens/s | Output tokens/s | $/million input tokens | KV regret (%)"
+        in report_text
+    )
+    assert "Output tokens | Proxy output tokens |" in report_text
     assert "| 95.9 |" in report_text
 
     def empty(spec, tables):
@@ -218,7 +234,11 @@ def test_prompt_pieces_give_the_minimum_and_the_regret(
         gpu_hourly_rate_usd=3.6)
     empty_metrics = empty_record["queries"][0]["metrics"]
     assert empty_metrics["input_tokens"] == 0
+    assert empty_metrics["output_tokens"] == 0
+    assert empty_metrics["output_tokens_per_second"] == 0.0
+    assert empty_metrics["proxy_output_tokens"] == 0
     assert empty_metrics["cost_usd_per_million_input_tokens"] is None
+    assert empty_metrics["cost_usd_per_million_output_tokens"] is None
     assert empty_metrics["kv_regret_percent"] is None
 
     def broken(spec, tables):
@@ -331,4 +351,93 @@ def test_score_answers_are_saved_read_back_and_checked(tmp_path):
         _validate_output(spec, quail_b.RunOutput(
             {}, {}, rows, runtime_s=1.0, score_answers={"score-1": pa.table(
                 {"t": ["tr0"], "score": [1]})}), tables)
+
+
+def test_output_tokens_and_proxy_output_tokens_in_run_and_report(
+        tmp_path, monkeypatch):
+    import quail_b.minimum
+
+    monkeypatch.setattr(
+        quail_b.minimum, "load_tokenizer",
+        lambda name: lambda texts: [
+            [byte + 1 for byte in text.encode("utf-8")] for text in texts])
+    _inputs(tmp_path, 0.1)
+    spec = quail_b.get_query("IMDB-4")
+    pieces = {
+        "tokenizer": "test-tokenizer", "preamble": [1, 2],
+        "filters": [
+            {"id": filter_spec.id, "tail": [10 + index, 20]}
+            for index, filter_spec in enumerate(spec.info.filters)
+        ],
+        "joins": [{"id": "join-1", "anchor": "r", "frame": [30, 31],
+                   "label": [40], "tail": [50, 51, 52]}],
+    }
+
+    def execute_proxy(spec, tables):
+        return quail_b.RunOutput(
+            {
+                "filter-1": pa.table({
+                    "r": ["r0", "r1"], "answer": [True, True],
+                    "proxy": [False, True],
+                }),
+                "filter-2": pa.table({
+                    "r": ["r0", "r1"], "answer": [True, True],
+                    "proxy": [True, True],
+                }),
+            },
+            {"join-1": pa.table({
+                "r": ["r0", "r1"], "a": ["a0", "a0"],
+                "answer": [True, True], "proxy": [False, True],
+            })},
+            pa.table({"r": ["r0", "r1"], "a": ["a0", "a0"]}),
+            runtime_s=2.0, measurements={"fresh_tokens": 100},
+            prompt_pieces=pieces)
+
+    dest = tmp_path / "proxy-run"
+    record = quail_b.run(execute_proxy, queries=["IMDB-4"], output_dir=dest,
+                         root=tmp_path, gpu_hourly_rate_usd=3.6)
+    metrics = record["queries"][0]["metrics"]
+    # 1 model filter-1 row + 0 model filter-2 rows + 1 model join-1 row
+    assert metrics["output_tokens"] == 2
+    assert metrics["proxy_output_tokens"] == 4
+    assert metrics["output_tokens_per_second"] == 1.0
+    cost = 2 / 3600 * 3.6
+    assert metrics["cost_usd_per_million_output_tokens"] == cost / 2 * 1e6
+    quail_b.report(dest, root=tmp_path)
+    rescored = json.loads((dest / "run.json").read_text())
+    assert rescored["queries"][0]["metrics"] == metrics
+    parquet_row = pq.read_table(dest / "measurements.parquet").to_pylist()[0]
+    assert parquet_row["output_tokens"] == 2
+    assert parquet_row["proxy_output_tokens"] == 4
+    assert parquet_row["output_tokens_per_second"] == 1.0
+    assert parquet_row["cost_usd_per_million_output_tokens"] == cost / 2 * 1e6
+
+    # engine-reported output_tokens without prompt_pieces, and zero runtime
+    def execute_reported(spec, tables):
+        return quail_b.RunOutput(
+            None, None, pa.table({"r": ["r0", "r1"], "a": ["a0", "a0"]}),
+            runtime_s=4.0,
+            measurements={"output_tokens": 20, "proxy_output_tokens": 5})
+
+    reported_record = quail_b.run(
+        execute_reported, queries=["IMDB-4"], output_dir=tmp_path / "reported",
+        root=tmp_path, gpu_hourly_rate_usd=3.6)
+    reported = reported_record["queries"][0]["metrics"]
+    assert reported["output_tokens"] == 20
+    assert reported["proxy_output_tokens"] == 5
+    assert reported["output_tokens_per_second"] == 5.0
+    assert reported["cost_usd_per_million_output_tokens"] == (
+        4 / 3600 * 3.6 / 20 * 1e6)
+
+    def execute_zero_time(spec, tables):
+        return quail_b.RunOutput(
+            None, None, pa.table({"r": ["r0", "r1"], "a": ["a0", "a0"]}),
+            runtime_s=0.0, measurements={"output_tokens": 20})
+
+    zero_time = quail_b.run(
+        execute_zero_time, queries=["IMDB-4"], output_dir=tmp_path / "zero",
+        root=tmp_path)["queries"][0]["metrics"]
+    assert zero_time["output_tokens"] == 20
+    assert zero_time["output_tokens_per_second"] is None
+    assert zero_time["cost_usd_per_million_output_tokens"] is None
 
