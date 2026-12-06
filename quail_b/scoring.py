@@ -32,9 +32,10 @@ class RunOutput:
         filter_answers: Filter operator ID to a table with the relation's
             alias column and a boolean `answer` column, one row per document
             the engine asked about. An optional boolean `proxy` column
-            marks rows answered without the model; their prompt tokens are
-            reported separately in `proxy_input_tokens` and left out of
-            `input_tokens`, `minimum_tokens`, and `regret_tokens`.
+            marks rows answered without the model; their tokens are
+            reported separately in `proxy_input_tokens` and
+            `proxy_output_tokens` and left out of `input_tokens`,
+            `output_tokens`, `minimum_tokens`, and `regret_tokens`.
         join_answers: Join operator ID to a table with one ID column
             per joined relation and a boolean `answer` column, one row per
             evaluated tuple, with the same optional `proxy` column.
@@ -50,12 +51,18 @@ class RunOutput:
             - `input_tokens` counts the complete inputs of all evaluated
               prompts, including positions read from KV. Report it when
               `prompt_pieces` is unavailable.
+            - `output_tokens` counts generated answer tokens across
+              model-evaluated operators. Report it when `prompt_pieces` is
+              unavailable or to override the answer-derived count.
+            - `proxy_output_tokens` counts generated answer tokens for
+              `proxy=True` filter and join rows.
             - Other values are optional.
         prompt_pieces: The prompt token ids around each document, as
             `quail_b.minimum.validate_prompt_pieces` describes, or None.
             With the answers and `fresh_tokens`, scoring fills
-            `input_tokens`, `input_tokens_per_second`, `minimum_tokens`,
-            and `regret_tokens`.
+            `input_tokens`, `input_tokens_per_second`, `output_tokens`,
+            `output_tokens_per_second`, `proxy_output_tokens`,
+            `minimum_tokens`, and `regret_tokens`.
         classify_answers: Classify operator ID to a table with the
             relation's alias column, the partner's alias column for a
             classification of joined rows, and a string `label`

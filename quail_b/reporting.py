@@ -27,11 +27,14 @@ MEASUREMENT_SCHEMA = pa.schema([
     ("runtime_s", pa.float64()),
     ("input_tokens", pa.int64()),
     ("input_tokens_per_second", pa.float64()),
+    ("output_tokens", pa.int64()),
+    ("output_tokens_per_second", pa.float64()),
     ("fresh_tokens", pa.int64()),
     ("minimum_tokens", pa.int64()),
     ("regret_tokens", pa.int64()),
     ("regret_approximate", pa.bool_()),
     ("proxy_input_tokens", pa.int64()),
+    ("proxy_output_tokens", pa.int64()),
     ("evaluated_document_pairs", pa.int64()),
     ("input_rows", pa.int64()),
     ("answers_evaluated", pa.int64()),
@@ -45,6 +48,7 @@ MEASUREMENT_SCHEMA = pa.schema([
     ("matching_rows", pa.int64()),
     ("cost_usd", pa.float64()),
     ("cost_usd_per_million_input_tokens", pa.float64()),
+    ("cost_usd_per_million_output_tokens", pa.float64()),
     ("kv_regret_percent", pa.float64()),
 ])
 
@@ -61,6 +65,11 @@ def measurement_rows(record) -> list[dict]:
             reused KV. Null without prompt pieces and complete answer tables.
         input_tokens_per_second: Input tokens divided by query time. Null
             when the token count is unknown or query time is zero.
+        output_tokens: Generated answer tokens across model-evaluated
+            operators. Null without prompt pieces and complete answer tables,
+            unless reported by the engine.
+        output_tokens_per_second: Output tokens divided by query time. Null
+            when the token count is unknown or query time is zero.
         fresh_tokens: Input token positions a model forward pass processed
             instead of reading from existing KV. Engine-reported. Null
             when the engine did not report it.
@@ -73,6 +82,9 @@ def measurement_rows(record) -> list[dict]:
         proxy_input_tokens: Full input lengths of filter and join prompts
             marked `proxy`, using the query's prompt pieces and tokenizer.
             Zero when no rows are marked as proxy; null without prompt pieces.
+        proxy_output_tokens: Generated answer tokens for `proxy=True` filter
+            and join rows, left out of `output_tokens`. Zero when no rows are
+            marked as proxy; null without prompt pieces unless reported.
         evaluated_document_pairs: Join pairs the engine asked, summed
             across stages. Null on a filter-only query.
         input_rows: Input documents across aliases, counting a repeated
@@ -94,6 +106,8 @@ def measurement_rows(record) -> list[dict]:
         cost_usd: GPU cost of `runtime_s`, or null when no rate was given.
         cost_usd_per_million_input_tokens: Cost divided by full input tokens,
             times one million. Null without cost or positive input tokens.
+        cost_usd_per_million_output_tokens: Cost divided by output tokens,
+            times one million. Null without cost or positive output tokens.
         kv_regret_percent: Recomputed tokens divided by fresh tokens, times
             100. Null without regret or positive fresh tokens.
     """
@@ -111,11 +125,14 @@ def measurement_rows(record) -> list[dict]:
             "runtime_s": item["runtime_s"],
             "input_tokens": metrics.get("input_tokens"),
             "input_tokens_per_second": metrics.get("input_tokens_per_second"),
+            "output_tokens": metrics.get("output_tokens"),
+            "output_tokens_per_second": metrics.get("output_tokens_per_second"),
             "fresh_tokens": metrics["fresh_tokens"],
             "minimum_tokens": metrics["minimum_tokens"],
             "regret_tokens": metrics["regret_tokens"],
             "regret_approximate": metrics.get("regret_approximate", False),
             "proxy_input_tokens": metrics.get("proxy_input_tokens"),
+            "proxy_output_tokens": metrics.get("proxy_output_tokens"),
             "evaluated_document_pairs": metrics["evaluated_document_pairs"],
             "input_rows": sum(metrics["input_rows"].values()),
             "answers_evaluated": answers.get("evaluated"),
@@ -130,6 +147,8 @@ def measurement_rows(record) -> list[dict]:
             "cost_usd": metrics["cost_usd"],
             "cost_usd_per_million_input_tokens": metrics.get(
                 "cost_usd_per_million_input_tokens"),
+            "cost_usd_per_million_output_tokens": metrics.get(
+                "cost_usd_per_million_output_tokens"),
             "kv_regret_percent": metrics.get("kv_regret_percent"),
         })
     return rows
@@ -161,8 +180,8 @@ def _write_report(directory, record):
         "evaluate different documents and pairs.", "",
         "## Query results", "",
         "| Query | Status | Seconds | $/query | Throughput | Unit | Input tokens/s "
-        "| $/million input tokens | KV regret (%) |",
-        "| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |",
+        "| Output tokens/s | $/million input tokens | KV regret (%) |",
+        "| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |",
     ]
     for item in record["queries"]:
         metrics = item.get("metrics", {})
@@ -175,6 +194,7 @@ def _write_report(directory, record):
             f"{_number(item.get('runtime_s'))} | {_number(metrics.get('cost_usd'))} | "
             f"{_number(throughput)} | {unit} | "
             f"{_number(metrics.get('input_tokens_per_second'))} | "
+            f"{_number(metrics.get('output_tokens_per_second'))} | "
             f"{_number(metrics.get('cost_usd_per_million_input_tokens'))} | "
             f"{_number(metrics.get('kv_regret_percent'))} |")
     lines.extend([
@@ -201,9 +221,9 @@ def _write_report(directory, record):
     lines.extend([
         "", "## Input rows and token counts", "",
         "| Query | Input rows by alias | Input tokens | Fresh tokens | "
-        "Minimum tokens | "
-        "Recomputed KV tokens |",
-        "| --- | --- | ---: | ---: | ---: | ---: |",
+        "Minimum tokens | Recomputed KV tokens | Output tokens | "
+        "Proxy output tokens |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ])
     for item in record["queries"]:
         metrics = item.get("metrics", {})
@@ -214,7 +234,9 @@ def _write_report(directory, record):
             f"{_number(metrics.get('input_tokens'))} | "
             f"{_number(metrics.get('fresh_tokens'))} | "
             f"{_number(metrics.get('minimum_tokens'))} | "
-            f"{_number(metrics.get('regret_tokens'))} |")
+            f"{_number(metrics.get('regret_tokens'))} | "
+            f"{_number(metrics.get('output_tokens'))} | "
+            f"{_number(metrics.get('proxy_output_tokens'))} |")
     lines.extend(["", "## Configuration", "", "```json",
                   json.dumps(record["metadata"], indent=2), "```", ""])
     failures = [item for item in record["queries"] if "error" in item]

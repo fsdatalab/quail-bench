@@ -751,11 +751,15 @@ reports it as zero.
 | Join throughput | Evaluated document pairs per second |
 | GPU cost | `runtime_s / 3600 * gpu_count * gpu_hourly_rate_usd` |
 | Input tokens | Full length of every evaluated prompt, including KV hits |
+| Output tokens | Generated answer tokens across model-evaluated operators |
+| Proxy output tokens | Generated answer tokens for `proxy=true` filter and join rows |
 | Fresh tokens | Positions processed by model forward passes |
 | Minimum tokens | Unlimited-prefix-KV prompt minimum plus map decode inputs |
 | KV regret | Fresh tokens above the minimum, as a percentage of fresh tokens |
 | Input token throughput | Input tokens per second |
+| Output token throughput | Output tokens per second |
 | Cost per million input tokens | GPU cost divided by input tokens, times one million |
+| Cost per million output tokens | GPU cost divided by output tokens, times one million |
 
 For each map answer, the minimum adds `max(answer_tokens - 1, 0)` to the
 prefix-shared prompt minimum. QUAIL-B tokenizes the `map_answers` text with the

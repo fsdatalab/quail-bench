@@ -179,6 +179,8 @@ def test_token_metrics_count_a_feature_question_as_a_document_suffix(
     # full prompts: each call reads both documents after the preamble
     assert metrics["input_tokens"] == (
         2 * (1 + 2) + 5) + (2 * (1 + 1) + 5) + (2 * (1 + 3) + 5)
+    assert metrics["output_tokens"] == 0
+    assert metrics["proxy_output_tokens"] == 0
     assert metrics["regret_tokens"] == 20 - metrics["minimum_tokens"]
     with pytest.raises(ValueError, match="missing features operators"):
         minimum.validate_prompt_pieces(

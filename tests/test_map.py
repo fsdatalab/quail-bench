@@ -362,11 +362,13 @@ def test_multiple_maps_share_prompts_but_count_each_answer_decode(monkeypatch):
     assert metrics["minimum_tokens"] == prompt_minimum + decode
     assert metrics["input_tokens"] == (
         2 * (1 + 2) + 5) + (2 * (1 + 1) + 5) + (2 * (1 + 3) + 5)
+    assert metrics["output_tokens"] == 3 * (1 + 5)
+    assert metrics["proxy_output_tokens"] == 0
     assert metrics["regret_tokens"] == 40 - metrics["minimum_tokens"]
     short = pa.table({"r": ["r0", "r1"], "answer": ["", ""]})
     output.map_answers = {f"map-{i}": short for i in (1, 2, 3)}
     assert minimum.token_metrics(spec, output, tables) == {
-        **metrics, "minimum_tokens": prompt_minimum,
+        **metrics, "output_tokens": 0, "minimum_tokens": prompt_minimum,
         "regret_tokens": metrics["regret_tokens"] + decode}
     with pytest.raises(ValueError, match="missing map operators"):
         minimum.validate_prompt_pieces(spec, {"tokenizer": "test", "maps": [
@@ -376,11 +378,13 @@ def test_multiple_maps_share_prompts_but_count_each_answer_decode(monkeypatch):
         minimum.token_metrics(spec, output, tables)
 
 
-@pytest.mark.parametrize("answer,decode", [("", 0), ("short", 0), ("generated", 2)])
+@pytest.mark.parametrize("answer,decode,out", [
+    ("", 0, 0), ("short", 0, 1), ("generated", 2, 3),
+])
 @pytest.mark.parametrize("extra", [0, 7])
 @pytest.mark.parametrize("reported_input", [None, 4, 8])
 def test_map_regret_excludes_required_decode_inputs(
-        monkeypatch, answer, decode, extra, reported_input):
+        monkeypatch, answer, decode, out, extra, reported_input):
     spec = quail_b.get_query("IMDB-22")
     tables = _token_tables(monkeypatch)
     # One prompt has no shared KV: preamble + document + tail = 5 tokens.
@@ -394,7 +398,8 @@ def test_map_regret_excludes_required_decode_inputs(
     if reported_input is not None:
         output.measurements["input_tokens"] = reported_input
     assert minimum.token_metrics(spec, output, tables) == {
-        "input_tokens": prompt, "fresh_tokens": prompt + decode + extra,
+        "input_tokens": prompt, "output_tokens": out, "proxy_output_tokens": 0,
+        "fresh_tokens": prompt + decode + extra,
         "minimum_tokens": prompt + decode, "regret_tokens": extra,
         "regret_approximate": reported_input is not None,
         "proxy_input_tokens": 0}
@@ -414,7 +419,8 @@ def test_empty_map_answer_table_needs_no_tokens(monkeypatch):
         map_answers={"map-1": pa.table({"r": [], "answer": []}, schema=pa.schema([
             ("r", pa.string()), ("answer", pa.string())]))})
     assert minimum.token_metrics(spec, output, tables) == {
-        "input_tokens": 0, "fresh_tokens": 0, "minimum_tokens": 0,
+        "input_tokens": 0, "output_tokens": 0, "proxy_output_tokens": 0,
+        "fresh_tokens": 0, "minimum_tokens": 0,
         "regret_tokens": 0, "regret_approximate": False,
         "proxy_input_tokens": 0}
 
@@ -443,6 +449,8 @@ def test_filtered_map_counts_only_documents_actually_mapped(monkeypatch):
     metrics = minimum.token_metrics(spec, output, tables)
     assert metrics["minimum_tokens"] == 1 + (2 + 3) + 2 * 2 + 3 + (3 - 1)
     assert metrics["input_tokens"] == 2 * (1 + 2) + 5 + (1 + 3 + 3)
+    assert metrics["output_tokens"] == 2 + 3
+    assert metrics["proxy_output_tokens"] == 0
 
 
 def test_map_only_run_scores_ids_and_rescores_without_reference_predicates(tmp_path):

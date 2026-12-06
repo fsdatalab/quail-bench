@@ -353,6 +353,9 @@ def test_extraction_token_metrics_count_the_question_as_a_suffix(tmp_path):
     assert metrics["minimum_tokens"] == 1 + (5 + 4 + 3) + 3 * 2 + 2 * 3
     assert metrics["input_tokens"] == (
         3 * (1 + 2) + (5 + 4 + 3) + 2 * (1 + 3) + (5 + 3))
+    # 3 filter rows + "Audit yearly" (2 words) + null ("none", 1 word)
+    assert metrics["output_tokens"] == 3 + 2 + 1
+    assert metrics["proxy_output_tokens"] == 0
     assert metrics["regret_tokens"] == 40 - metrics["minimum_tokens"]
     with pytest.raises(ValueError, match="missing extract operators"):
         minimum.validate_prompt_pieces(
