@@ -272,3 +272,35 @@ def test_measurement_rows_take_a_scored_fetch_without_expected_rows(tmp_path):
             row["matching_rows"]) == (3, None, 2)
     _write_measurements(tmp_path, record)
     assert (tmp_path / "measurements.parquet").exists()
+
+
+@pytest.mark.parametrize("bad_value,match", [
+    ("not a real label", "not one of the query's labels"),
+    (None, "non-null strings"),
+    (123, "non-null strings"),
+])
+def test_relational_runs_validate_returned_classification_labels(bad_value, match):
+    from quail_b.run import _validate_output
+
+    spec = quail_b.get_query("REL-AGENT-5")
+    good_rows = pa.table({
+        "test_result": ["bug fixed, tests pass"], "n": [1], "trajectories": [1],
+    })
+    _validate_output(spec, quail_b.RunOutput({}, {}, good_rows, runtime_s=1.0), CORPUS)
+
+    bad_rows = pa.table({
+        "test_result": [bad_value], "n": [1], "trajectories": [1],
+    })
+    with pytest.raises(ValueError, match=match):
+        _validate_output(
+            spec, quail_b.RunOutput({}, {}, bad_rows, runtime_s=1.0), CORPUS,
+        )
+
+    cuad = quail_b.get_query("CUAD-11")
+    contracts = {"contracts": pa.table({"id": ["c0"], "title": ["t"], "text": ["x"]})}
+    bad_cuad = pa.table({"governing_law_state": [bad_value], "contracts": [1]})
+    with pytest.raises(ValueError, match=match):
+        _validate_output(
+            cuad, quail_b.RunOutput({}, {}, bad_cuad, runtime_s=1.0), contracts,
+        )
+
