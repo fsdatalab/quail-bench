@@ -32,8 +32,9 @@ class RunOutput:
         filter_answers: Filter operator ID to a table with the relation's
             alias column and a boolean `answer` column, one row per document
             the engine asked about. An optional boolean `proxy` column
-            marks rows answered without the model; token metrics leave
-            them out.
+            marks rows answered without the model; their prompt tokens are
+            reported separately in `proxy_input_tokens` and left out of
+            `input_tokens`, `minimum_tokens`, and `regret_tokens`.
         join_answers: Join operator ID to a table with one ID column
             per joined relation and a boolean `answer` column, one row per
             evaluated tuple, with the same optional `proxy` column.

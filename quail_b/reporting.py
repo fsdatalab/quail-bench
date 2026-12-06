@@ -31,6 +31,7 @@ MEASUREMENT_SCHEMA = pa.schema([
     ("minimum_tokens", pa.int64()),
     ("regret_tokens", pa.int64()),
     ("regret_approximate", pa.bool_()),
+    ("proxy_input_tokens", pa.int64()),
     ("evaluated_document_pairs", pa.int64()),
     ("input_rows", pa.int64()),
     ("answers_evaluated", pa.int64()),
@@ -69,6 +70,9 @@ def measurement_rows(record) -> list[dict]:
             engine computed again. Null when either side is null.
         regret_approximate: True when the engine tokenized full prompts
             itself, so the minimum is scaled to the engine's token count.
+        proxy_input_tokens: Full input lengths of filter and join prompts
+            marked `proxy`, using the query's prompt pieces and tokenizer.
+            Zero when no rows are marked as proxy; null without prompt pieces.
         evaluated_document_pairs: Join pairs the engine asked, summed
             across stages. Null on a filter-only query.
         input_rows: Input documents across aliases, counting a repeated
@@ -111,6 +115,7 @@ def measurement_rows(record) -> list[dict]:
             "minimum_tokens": metrics["minimum_tokens"],
             "regret_tokens": metrics["regret_tokens"],
             "regret_approximate": metrics.get("regret_approximate", False),
+            "proxy_input_tokens": metrics.get("proxy_input_tokens"),
             "evaluated_document_pairs": metrics["evaluated_document_pairs"],
             "input_rows": sum(metrics["input_rows"].values()),
             "answers_evaluated": answers.get("evaluated"),
