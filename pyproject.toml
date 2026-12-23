@@ -3,6 +3,7 @@ name = "quail-b"
 version = "0.7.0"
 description = "quail-b: a benchmark of AI filter and join queries over document sets"
 readme = "README.md"
+license = "MIT"
 # <3.13: the same Python as Quail, which installs this package
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -49,6 +49,7 @@ result rows. QUAIL-B
 - [Metrics](#metrics)
 - [Results](#results)
 - [Development](#development)
+- [License](#license)
 
 The [reference](docs/reference.md) specifies the full adapter contract,
 including the optional predicate answers and token data, and the exact rules
@@ -805,3 +806,9 @@ cd quail-bench
 uv sync
 uv run pytest -q
 ```
+
+## License
+
+QUAIL-B is released under the [MIT License](LICENSE). The source documents in
+the input tables come from third-party datasets and keep their original
+licenses.
