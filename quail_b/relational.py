@@ -53,9 +53,27 @@ def reference_table(spec: QuerySpec, ground_truth, corpus_rows) -> pd.DataFrame:
     for operator in info.operators:
         if operator in (*info.column_tests, *info.extracts, *info.maps):
             continue
-        if operator in info.starts_withs:
+        if operator in (*info.starts_withs, *info.contains):
             raise ValueError(
-                f"{operator.id} tests a map answer, which has no reference")
+                f"{operator.id} tests an answer column, which has no reference")
+        if operator in info.or_filters:
+            keep = [False] * len(ids)
+            for prompt in operator.prompts:
+                labels = _labels(ground_truth, prompt)
+                answers = labels.answers
+                unknown = [row_id for row_id in ids
+                           if (row_id, None) not in answers]
+                if unknown:
+                    raise KeyError(
+                        f"no ground truth for {labels.key} and "
+                        f"{len(unknown)} rows")
+                keep = [
+                    prior or bool(answers[(row_id, None)])
+                    for prior, row_id in zip(keep, ids)
+                ]
+            table = table[keep]
+            ids = table[f"{relation.alias}.id"]
+            continue
         if operator in info.in_lists:
             column = table[f"{operator.relation}.{operator.output}"]
             table = table[column.isin(operator.accepted)]
@@ -146,6 +164,13 @@ def _select(table: pd.DataFrame, spec: QuerySpec) -> pd.DataFrame:
 
 def expected_result(spec: QuerySpec, ground_truth, corpus_rows) -> pa.Table:
     """Return the rows the labels say a relational query should return."""
+    if len(spec.info.relations) > 1:
+        from quail_b.scoring import expected_rows
+
+        rows = expected_rows(spec, ground_truth, corpus_rows)
+        if spec.info.fetch is not None:
+            rows = rows.slice(spec.info.fetch.offset, spec.info.fetch.count)
+        return rows
     table = apply_tail(reference_table(spec, ground_truth, corpus_rows), spec)
     return pa.Table.from_pandas(_select(table, spec), preserve_index=False)
 
@@ -199,6 +224,23 @@ def relational_accuracy(spec: QuerySpec, rows: pa.Table, ground_truth,
     """
     info = spec.info
     columns = [output_name(name) for name in scored_fields(spec)]
+    if info.sort is None and info.fetch is not None:
+        if len(info.relations) > 1:
+            from quail_b.scoring import expected_rows
+
+            eligible = expected_rows(spec, ground_truth, corpus_rows)
+        else:
+            eligible = _select(
+                apply_tail(reference_table(spec, ground_truth, corpus_rows),
+                           spec, fetch=False),
+                spec)
+        eligible_rows = set(_rows(eligible, columns))
+        predicted = _rows(rows, columns)
+        expected_count = min(info.fetch.count, len(eligible_rows))
+        matched = sum(row in eligible_rows for row in set(predicted))
+        from quail_b.scoring import _row_metrics as metrics
+
+        return metrics(len(predicted), expected_count, matched)
     scored = score_fields(spec)
     sort_scored = info.sort is not None and any(
         name in scored for name, _ in info.sort.keys)

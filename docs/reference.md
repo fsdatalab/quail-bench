@@ -91,20 +91,22 @@ A plan reader matches on these names:
 | `ai_map` | `ai_map:str_str_i32` |
 | `ai_sae_features` | `ai_sae_features:str_str_str` |
 
-Each operator that asks the model, and each IN-list or starts-with filter,
-has an operator ID as its hint alias:
+Each operator that asks the model, and each IN-list, starts-with, contains,
+or OR filter, has an operator ID as its hint alias:
 
 | Operator | Substrait form | ID |
 | --- | --- | --- |
 | AI filter | `FilterRel` calling `ai_filter` | `filter-N` |
+| OR filter | `FilterRel` calling `or:bool` over `ai_filter` calls | `or-filter-N` |
 | AI join | `JoinRel` calling `ai_join` | `join-N` |
 | Classification | `ProjectRel` calling `ai_classify` | `classify-N` |
 | Score | `ProjectRel` calling `ai_score` | `score-N` |
 | Extraction | `ProjectRel` calling `ai_extract` | `extract-N` |
-| Map | `ProjectRel` calling `ai_map` | `map-N` |
+| Map | `ProjectRel` calling `ai_map` (or `IfThen` over `ai_map`) | `map-N` |
 | SAE features | `ProjectRel` calling `ai_sae_features` | `sae-features-N` |
 | IN-list filter | `FilterRel` with a `SingularOrList` condition | `in-list-N` |
 | Starts-with filter | `FilterRel` calling `starts_with:str_str` | `starts-with-N` |
+| Contains filter | `FilterRel` calling `contains:str_str` | `contains-N` |
 
 A classification adds one label column to its relation. Its hint output
 names end with `alias.column`, such as `r.sentiment`. The five-argument form
@@ -125,6 +127,32 @@ literal prefix. SQL writes the same filter as `c.objection ILIKE 'price%'`.
 - The filter asks the model nothing.
 - The filter reads the answer text as reported. Whitespace before the first
   word counts, as it does in SQL.
+
+A contains filter keeps the documents whose extracted or mapped answer
+contains a literal substring. SQL writes the same filter as
+`c.governing_law ILIKE '%delaware%'`.
+
+- The filter calls `contains` from
+  `extension:io.substrait:functions_string` with
+  `case_sensitivity: CASE_INSENSITIVE`.
+- The filter asks the model nothing.
+- For an extraction copied verbatim from the document, a document without the
+  substring cannot match.
+
+An OR filter combines two or more `ai_filter` calls on the same relation with
+`or:bool` from `extension:io.substrait:functions_boolean`. Each branch is
+addressed in `filter_answers` and `prompt_pieces["filters"]` as
+`or-filter-N:1`, `or-filter-N:2`, and so on, recording only the documents the
+engine evaluated on each branch.
+
+A conditional map wraps `ai_map` inside a Substrait `IfThen` expression
+(`CASE WHEN <col op literal> THEN ai_map(...) ELSE NULL END`). `map_answers`
+holds only the nonnull strings generated for evaluated rows, while `rows`
+holds `NULL` for rows that fail the condition.
+
+An unordered fetch (`FetchRel` with `offset = 0` and no `SortRel`) may sit
+over either a single-relation filter tree or a multi-relation join tree. The
+engine may return any distinct subset of matching rows up to `count`.
 
 ## Input tables
 

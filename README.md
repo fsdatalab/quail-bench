@@ -446,6 +446,28 @@ are available. Return maps as flat string columns, with matching answers in
 required decode inputs: each map answer's token count minus one, floored at
 zero. Generating an answer is not KV regret.
 
+### Pushdown and limit drafts
+
+Six draft queries test unordered `LIMIT` pushdown, boolean `OR` short-circuiting,
+conditional `CASE` maps, join-filter ordering, and substring filters on extracted
+spans:
+
+- **IMDB-26:** Filter reviews with F1 and return any 10 matching review IDs
+  (unordered `LIMIT 10`).
+- **IMDB-27:** Join reviews and aspects with `DISCUSS_ASPECT` and return any 10
+  matching pairs (unordered `LIMIT 10`).
+- **IMDB-28:** Keep reviews passing either F1 (positive aspect) or F4 (discusses
+  the ending) using a boolean `OR` filter.
+- **FEV-12:** Join claims to their own Wikipedia passage (`evidence_wiki_url = id`)
+  using `REFUTE`, with F13 filtering the evidence table.
+- **SALES-9:** Run the SALES-6 objection map (32 tokens) only when
+  `deal_stage = 'Negotiation'`, returning `NULL` for all other calls.
+- **CUAD-23:** Extract the governing law of each contract as in CUAD-1 and keep
+  contracts whose extracted span contains `delaware` (case-insensitive).
+
+All six drafts are excluded from the default 85 queries. Load them by ID with
+`accuracy=False`.
+
 ### SAE feature queries
 
 `ai_sae_features` is an AI function that returns the sparse autoencoder

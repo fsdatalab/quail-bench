@@ -531,6 +531,20 @@ def answer_relations(spec: QuerySpec, filter_answers, join_answers,
         }
         kept = survivors[alias]
         survivors[alias] = passed if kept is None else kept & passed
+    for or_filter in spec.info.or_filters:
+        passed = set()
+        alias = or_filter.relation
+        for branch in or_filter.branches:
+            table = filter_answers.get(branch.id)
+            if table is None:
+                return None
+            passed.update(
+                str(row_id)
+                for row_id, answer in zip(table.column(alias).to_pylist(),
+                                          table.column("answer").to_pylist())
+                if answer
+            )
+        _narrow(survivors, alias, passed)
     _apply_labels(spec, survivors, labels)
     # a document with no answer row cannot appear with its answer column
     for operator in selected_extracts(spec):
@@ -543,8 +557,27 @@ def answer_relations(spec: QuerySpec, filter_answers, join_answers,
         table = map_answers.get(operator.id)
         if table is None:
             return None
-        _narrow(survivors, operator.relation,
-                pc.cast(table.column(operator.relation), pa.string()).to_pylist())
+        answered = set(
+            pc.cast(table.column(operator.relation), pa.string()).to_pylist())
+        if operator.condition is None:
+            _narrow(survivors, operator.relation, answered)
+        else:
+            if corpus_rows is None:
+                raise ValueError(
+                    f"{spec.id}: conditional map {operator.id} needs corpus rows")
+            rows = corpus_rows[spec.info.relation(operator.relation).table]
+            ids = pa.array([str(row_id) for row_id in _ids(rows)], pa.string())
+            cond = operator.condition
+            passed = pc.fill_null(
+                _COMPARE[cond.comparison](
+                    _column_by_id(rows, cond.column, ids), cond.value),
+                False,
+            )
+            allowed = {
+                row_id for row_id, hit in zip(ids.to_pylist(), passed.to_pylist())
+                if not hit or row_id in answered
+            }
+            _narrow(survivors, operator.relation, allowed)
     # a starts-with filter keeps the documents whose answer has the prefix
     maps = {(operator.relation, operator.output): operator.id
             for operator in spec.info.maps}
@@ -558,6 +591,21 @@ def answer_relations(spec: QuerySpec, filter_answers, join_answers,
             for row_id, answer in zip(table.column(test.relation).to_pylist(),
                                       table.column("answer").to_pylist())
             if answer is not None and answer.lower().startswith(prefix)])
+    # a contains filter keeps the documents whose answer holds the substring
+    extracts = {(operator.relation, operator.output): operator.id
+                for operator in spec.info.extracts}
+    for test in spec.info.contains:
+        key = (test.relation, test.output)
+        table = (extract_answers.get(extracts[key]) if key in extracts
+                 else map_answers.get(maps[key]))
+        if table is None:
+            return None
+        substring = test.substring.lower()
+        _narrow(survivors, test.relation, [
+            str(row_id)
+            for row_id, answer in zip(table.column(test.relation).to_pylist(),
+                                      table.column("answer").to_pylist())
+            if answer is not None and substring in answer.lower()])
     # a document with no features row cannot appear with its feature list
     for operator in selected_features(spec):
         table = features_answers.get(operator.id)
@@ -711,7 +759,7 @@ def can_score_from_answers(spec: QuerySpec, output: RunOutput) -> bool:
         return False
     if output.filter_answers is None or output.join_answers is None:
         return False
-    if any(output.filter_answers.get(op.id) is None for op in info.filters):
+    if any(output.filter_answers.get(op.id) is None for op in info.all_filters):
         return False
     if any(output.join_answers.get(op.id) is None for op in info.joins):
         return False
@@ -720,11 +768,16 @@ def can_score_from_answers(spec: QuerySpec, output: RunOutput) -> bool:
             or any(output.classify_answers.get(op.id) is None
                    for op in info.classifies)):
         return False
-    if info.extracts and (
-            output.extract_answers is None
-            or any(output.extract_answers.get(op.id) is None
-                   for op in selected_extracts(spec))):
-        return False
+    if info.extracts:
+        if output.extract_answers is None:
+            return False
+        extracts = {(op.relation, op.output): op.id for op in info.extracts}
+        required = {op.id for op in selected_extracts(spec)} | {
+            extracts[(test.relation, test.output)] for test in info.contains
+            if (test.relation, test.output) in extracts
+        }
+        if any(output.extract_answers.get(op_id) is None for op_id in required):
+            return False
     if info.sae_features and (
             output.features_answers is None
             or any(output.features_answers.get(op.id) is None
@@ -736,6 +789,9 @@ def can_score_from_answers(spec: QuerySpec, output: RunOutput) -> bool:
         maps = {(op.relation, op.output): op.id for op in info.maps}
         required = {op.id for op in selected_maps(spec)} | {
             maps[(test.relation, test.output)] for test in info.starts_withs
+        } | {
+            maps[(test.relation, test.output)] for test in info.contains
+            if (test.relation, test.output) in maps
         }
         if any(output.map_answers.get(op_id) is None for op_id in required):
             return False
@@ -881,6 +937,24 @@ def expected_survivors(spec: QuerySpec, ground_truth, corpus_rows
                     f"{pc.sum(unknown).as_py()} rows of {relation.table}")
             ids = ids.filter(pc.is_in(
                 ids, value_set=labels.true_pairs.column("left_id")))
+        for or_filter in spec.info.or_filters:
+            if or_filter.relation != relation.alias:
+                continue
+            keep = pa.array([False] * len(ids), pa.bool_())
+            for prompt in or_filter.prompts:
+                labels = _labels(ground_truth, prompt)
+                unknown = pc.invert(pc.is_in(
+                    ids, value_set=labels.table.column("left_id")))
+                if pc.any(unknown).as_py():
+                    raise KeyError(
+                        f"no ground truth for {labels.key} and "
+                        f"{pc.sum(unknown).as_py()} rows of {relation.table}")
+                keep = pc.or_(
+                    keep,
+                    pc.is_in(
+                        ids, value_set=labels.true_pairs.column("left_id")),
+                )
+            ids = ids.filter(keep)
         survivors[relation.alias] = ids.to_pylist()
     for operator in spec.info.classifies:
         if operator.partner is not None:
@@ -1238,7 +1312,8 @@ def unlabeled_operators(spec: QuerySpec, ground_truth) -> set[str]:
     were loaded; map text is never scored. A starts-with filter is
     always one: the rows it keeps follow map text.
     """
-    tests = {operator.id for operator in spec.info.starts_withs}
+    tests = {operator.id
+             for operator in (*spec.info.starts_withs, *spec.info.contains)}
     if ground_truth is None:
         return tests | {operator.id for operator in spec.info.ai_operators
                         if operator not in spec.info.maps}
@@ -1258,7 +1333,7 @@ def evaluate(spec: QuerySpec, output: RunOutput, ground_truth, corpus_rows) -> d
     per_predicate = []
     total = BinaryCounts()
     filters = {
-        filter_spec.id: filter_spec for filter_spec in spec.info.filters
+        filter_spec.id: filter_spec for filter_spec in spec.info.all_filters
     }
     for operator_id, table in (output.filter_answers or {}).items():
         if operator_id in unlabeled:

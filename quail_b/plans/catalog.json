@@ -135,6 +135,24 @@
     "draft": true
   },
   {
+    "id": "IMDB-26",
+    "description": "filter: F1 (positive aspect) -> unordered limit 10",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "IMDB-27",
+    "description": "join: J1 (reviews x aspects) -> unordered limit 10",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "IMDB-28",
+    "description": "OR filter: F1 (positive aspect) or F4 (discusses ending)",
+    "privacy": false,
+    "draft": true
+  },
+  {
     "id": "BIO-1",
     "description": "filter: serious adverse event",
     "privacy": false
@@ -224,6 +242,12 @@
     "id": "FEV-11",
     "description": "classify: claim topic; the political and historical claims, with their topic",
     "privacy": false
+  },
+  {
+    "id": "FEV-12",
+    "description": "filter F13 on evidence + REFUTE join on a claim's Wikipedia page",
+    "privacy": false,
+    "draft": true
   },
   {
     "id": "LEP-1",
@@ -470,6 +494,12 @@
     "draft": true
   },
   {
+    "id": "SALES-9",
+    "description": "conditional map: main objection only for deals in negotiation, null otherwise",
+    "privacy": false,
+    "draft": true
+  },
+  {
     "id": "CUAD-1",
     "description": "extract: the governing law of each contract",
     "privacy": false
@@ -583,6 +613,12 @@
   {
     "id": "CUAD-22",
     "description": "16 long maps: one aspect of the contract each",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "CUAD-23",
+    "description": "extract: governing law -> contains 'delaware'",
     "privacy": false,
     "draft": true
   },

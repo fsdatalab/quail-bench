@@ -22,9 +22,11 @@ AI_SAE_FEATURES_NAME = "ai_sae_features:str_str_str"
 SAE_POOLINGS = ("last", "max")
 EQUAL_NAME = "equal:any_any"
 AND_NAME = "and:bool"
+OR_NAME = "or:bool"
 STRING_EXTENSION_URN = "extension:io.substrait:functions_string"
 STARTS_WITH_NAME = "starts_with:str_str"
-# the option that makes starts_with ignore letter case
+CONTAINS_NAME = "contains:str_str"
+# the option that makes starts_with and contains ignore letter case
 CASE_SENSITIVITY = ("case_sensitivity", "CASE_INSENSITIVE")
 AGGREGATE_GENERIC_EXTENSION_URN = (
     "extension:io.substrait:functions_aggregate_generic")
@@ -52,7 +54,9 @@ _FUNCTION_URNS = {
     AI_MAP_NAME: AI_EXTENSION_URN,
     EQUAL_NAME: COMPARISON_EXTENSION_URN,
     AND_NAME: BOOLEAN_EXTENSION_URN,
+    OR_NAME: BOOLEAN_EXTENSION_URN,
     STARTS_WITH_NAME: STRING_EXTENSION_URN,
+    CONTAINS_NAME: STRING_EXTENSION_URN,
     **{name: COMPARISON_EXTENSION_URN for name in COMPARISON_NAMES},
     "count:any": AGGREGATE_GENERIC_EXTENSION_URN,
     **{name: ARITHMETIC_EXTENSION_URN for name in AGGREGATE_NAMES
@@ -72,6 +76,23 @@ class Filter:
     id: str
     relation: str
     prompt: str
+
+
+@dataclass(frozen=True)
+class OrFilter:
+    """Keep documents that answer at least one ai_filter branch TRUE."""
+
+    id: str
+    relation: str
+    prompts: tuple[str, ...]
+
+    @property
+    def branches(self) -> tuple[Filter, ...]:
+        """Return each branch as a Filter with a deterministic ID."""
+        return tuple(
+            Filter(f"{self.id}:{index}", self.relation, prompt)
+            for index, prompt in enumerate(self.prompts, start=1)
+        )
 
 
 @dataclass(frozen=True)
@@ -143,6 +164,20 @@ class StartsWith:
 
 
 @dataclass(frozen=True)
+class Contains:
+    """Keep documents whose answer contains a literal substring.
+
+    The test ignores letter case. For an extracted span copied verbatim
+    from the document, a document without the substring cannot match.
+    """
+
+    id: str
+    relation: str
+    output: str
+    substring: str
+
+
+@dataclass(frozen=True)
 class Score:
     """One ai_score call that adds a number column to one relation.
 
@@ -177,7 +212,9 @@ class Map:
     """Generate one free-form string per document, greedily.
 
     The prompt names the document as `{0}`. Decoding stops at the end
-    of the model's turn or after `max_tokens` answer tokens.
+    of the model's turn or after `max_tokens` answer tokens. When
+    `condition` is set, the map runs only on rows passing it and
+    returns null otherwise.
     """
 
     id: str
@@ -185,6 +222,7 @@ class Map:
     prompt: str
     max_tokens: int
     output: str
+    condition: ColumnTest | None = None
 
 
 @dataclass(frozen=True)
@@ -279,8 +317,9 @@ class Fetch:
     count: int
 
 
-type Operator = (Filter | Join | Classify | InList | Score | ColumnTest
-                 | Extract | SaeFeatures | Map | StartsWith)
+type Operator = (Filter | OrFilter | Join | Classify | InList | Score
+                 | ColumnTest | Extract | SaeFeatures | Map | StartsWith
+                 | Contains)
 type Step = Aggregate | Having | Sort | Fetch
 
 
@@ -330,6 +369,23 @@ class PlanInfo:
         )
 
     @property
+    def or_filters(self) -> tuple[OrFilter, ...]:
+        return tuple(
+            operator
+            for operator in self.operators
+            if isinstance(operator, OrFilter)
+        )
+
+    @property
+    def all_filters(self) -> tuple[Filter, ...]:
+        """All filter calls, including each branch of an OrFilter."""
+        return (
+            *self.filters,
+            *(branch for operator in self.or_filters
+              for branch in operator.branches),
+        )
+
+    @property
     def joins(self) -> tuple[Join, ...]:
         return tuple(
             operator
@@ -342,11 +398,15 @@ class PlanInfo:
             self) -> tuple[Filter | Join | Classify | Score | Extract
                            | SaeFeatures | Map, ...]:
         """The operators that ask the model, each with its prompt."""
-        return tuple(
-            operator
-            for operator in self.operators
-            if not isinstance(operator, (InList, ColumnTest, StartsWith))
-        )
+        items = []
+        for operator in self.operators:
+            if isinstance(operator, OrFilter):
+                items.extend(operator.branches)
+            elif not isinstance(
+                operator, (InList, ColumnTest, StartsWith, Contains)
+            ):
+                items.append(operator)
+        return tuple(items)
 
     @property
     def scores(self) -> tuple[Score, ...]:
@@ -426,6 +486,14 @@ class PlanInfo:
             operator
             for operator in self.operators
             if isinstance(operator, StartsWith)
+        )
+
+    @property
+    def contains(self) -> tuple[Contains, ...]:
+        return tuple(
+            operator
+            for operator in self.operators
+            if isinstance(operator, Contains)
         )
 
     def classify_output(self, output: str) -> Classify:
@@ -592,15 +660,16 @@ def _is_call(
 def _flatten(
     expression: algebra_pb2.Expression,
     functions: dict[int, str],
+    connector: str = AND_NAME,
 ) -> list[algebra_pb2.Expression]:
     if not expression.HasField("scalar_function"):
         return [expression]
     function = expression.scalar_function
-    if functions.get(function.function_reference) != AND_NAME:
+    if functions.get(function.function_reference) != connector:
         return [expression]
     conditions = []
     for argument in function.arguments:
-        conditions.extend(_flatten(argument.value, functions))
+        conditions.extend(_flatten(argument.value, functions, connector))
     return conditions
 
 
@@ -673,6 +742,64 @@ def _decode(
             rel.filter.common.hint.alias, alias, output, prefix)
         return _Decoded(child.fields, child.tables, child.text_columns,
                         (*child.operators, operator))
+
+    if kind == "filter" and _is_call(
+            rel.filter.condition, functions, CONTAINS_NAME):
+        child = _decode(rel.filter.input, functions)
+        function = rel.filter.condition.scalar_function
+        arguments = _arguments(rel.filter.condition)
+        if len(arguments) != 2:
+            raise ValueError(
+                "contains needs an answer column and a substring")
+        alias, output = _selected(child.fields, arguments[0])
+        if not any(isinstance(operator, (Extract, Map))
+                   and (operator.relation, operator.output) == (alias, output)
+                   for operator in child.operators):
+            raise ValueError(
+                "a contains filter must test an ai_extract or ai_map column")
+        options = {(option.name, tuple(option.preference))
+                   for option in function.options}
+        if options != {(CASE_SENSITIVITY[0], (CASE_SENSITIVITY[1],))}:
+            raise ValueError("a contains filter ignores letter case")
+        substring = _literal_string(arguments[1])
+        if not substring:
+            raise ValueError("a contains filter needs a substring")
+        operator = Contains(
+            rel.filter.common.hint.alias, alias, output, substring)
+        return _Decoded(child.fields, child.tables, child.text_columns,
+                        (*child.operators, operator))
+
+    if kind == "filter" and _is_call(
+            rel.filter.condition, functions, OR_NAME):
+        child = _decode(rel.filter.input, functions)
+        branches = _flatten(rel.filter.condition, functions, OR_NAME)
+        if len(branches) < 2:
+            raise ValueError("an OR filter needs at least two branches")
+        prompts = []
+        aliases = set()
+        text_columns = child.text_columns
+        for branch in branches:
+            if not _is_call(branch, functions, AI_FILTER_NAME):
+                raise ValueError(
+                    "an OR FilterRel combines ai_filter calls only")
+            arguments = _arguments(branch)
+            if len(arguments) != 2:
+                raise ValueError("ai_filter needs a prompt and document")
+            prompts.append(_literal_string(arguments[0]))
+            field = _selected(child.fields, arguments[1])
+            aliases.add(field[0])
+            text_columns = _with_text_column(text_columns, field)
+        if len(aliases) != 1:
+            raise ValueError("an OR FilterRel tests one relation")
+        (alias,) = aliases
+        operator = OrFilter(
+            rel.filter.common.hint.alias, alias, tuple(prompts))
+        return _Decoded(
+            child.fields,
+            child.tables,
+            text_columns,
+            (*child.operators, operator),
+        )
 
     if kind == "filter" and _comparison_name(rel.filter.condition, functions):
         child = _decode(rel.filter.input, functions)
@@ -817,6 +944,9 @@ def _decode_project(project: algebra_pb2.ProjectRel,
                     functions: dict[int, str]) -> _Decoded:
     """Decode an inner ProjectRel: a classify label, a score, or an extract."""
     if len(project.expressions) == 1 and project.expressions[0].HasField(
+            "if_then"):
+        return _decode_conditional_map(project, functions)
+    if len(project.expressions) == 1 and project.expressions[0].HasField(
             "scalar_function"):
         reference = project.expressions[0].scalar_function.function_reference
         if functions.get(reference) == AI_SCORE_NAME:
@@ -859,21 +989,17 @@ def _decode_extract(project: algebra_pb2.ProjectRel,
     )
 
 
-def _decode_map(project: algebra_pb2.ProjectRel,
-                functions: dict[int, str]) -> _Decoded:
-    """Decode a ProjectRel that adds one ai_map string column."""
+def _parse_map_call(expression: algebra_pb2.Expression,
+                    fields: tuple[tuple[str, str], ...]):
+    """Parse one ai_map call and return (prompt, field, max_tokens)."""
     from quail_b.rendering import map_frame
 
-    child = _decode(project.input, functions)
-    if project.common.HasField("emit"):
-        raise ValueError("a map ProjectRel adds exactly one column")
-    expression = project.expressions[0]
     arguments = _arguments(expression)
     if len(arguments) != 3:
         raise ValueError("ai_map needs a prompt, a document field, and max_tokens")
     prompt = _literal_string(arguments[0])
     map_frame(prompt)
-    field = _selected(child.fields, arguments[1])
+    field = _selected(fields, arguments[1])
     limit = arguments[2]
     if (not limit.HasField("literal")
             or limit.literal.WhichOneof("literal_type") != "i32"
@@ -883,19 +1009,79 @@ def _decode_map(project: algebra_pb2.ProjectRel,
     if (not output_type.HasField("string")
             or output_type.string.nullability != type_pb2.Type.NULLABILITY_REQUIRED):
         raise ValueError("ai_map must return a required string")
+    return prompt, field, limit.literal.i32
+
+
+def _map_output(project: algebra_pb2.ProjectRel,
+                child: _Decoded, alias: str) -> str:
+    """Validate and return the output column name of a map ProjectRel."""
     names = tuple(project.common.hint.output_names)
     expected = tuple(".".join(name) for name in child.fields)
     if len(names) != len(expected) + 1 or names[:-1] != expected:
         raise ValueError("a map ProjectRel must name every output field")
-    alias, _, output = names[-1].partition(".")
-    if alias != field[0] or not output or "." in output:
+    column_alias, _, output = names[-1].partition(".")
+    if column_alias != alias or not output or "." in output:
         raise ValueError("a map answer column must belong to the read relation")
-    if output == "id" or (alias, output) in child.fields:
+    if output == "id" or (column_alias, output) in child.fields:
         raise ValueError(f"map answer column {output!r} is already a field")
-    operator = Map(project.common.hint.alias, alias, prompt,
-                   limit.literal.i32, output)
+    return output
+
+
+def _decode_map(project: algebra_pb2.ProjectRel,
+                functions: dict[int, str]) -> _Decoded:
+    """Decode a ProjectRel that adds one ai_map string column."""
+    child = _decode(project.input, functions)
+    if project.common.HasField("emit"):
+        raise ValueError("a map ProjectRel adds exactly one column")
+    prompt, field, max_tokens = _parse_map_call(
+        project.expressions[0], child.fields)
+    output = _map_output(project, child, field[0])
+    operator = Map(
+        project.common.hint.alias, field[0], prompt, max_tokens, output)
     return _Decoded(
-        (*child.fields, (alias, output)),
+        (*child.fields, (field[0], output)),
+        child.tables,
+        _with_text_column(child.text_columns, field),
+        (*child.operators, operator),
+    )
+
+
+def _decode_conditional_map(project: algebra_pb2.ProjectRel,
+                            functions: dict[int, str]) -> _Decoded:
+    """Decode a CASE WHEN cond THEN ai_map(...) ELSE NULL END ProjectRel."""
+    child = _decode(project.input, functions)
+    if project.common.HasField("emit"):
+        raise ValueError("a map ProjectRel adds exactly one column")
+    if_then = project.expressions[0].if_then
+    if len(if_then.ifs) != 1 or not if_then.HasField("else"):
+        raise ValueError(
+            "a conditional map needs one WHEN branch and an ELSE NULL")
+    else_expr = getattr(if_then, "else")
+    if (not else_expr.HasField("literal")
+            or else_expr.literal.WhichOneof("literal_type") != "null"
+            or not else_expr.literal.null.HasField("string")):
+        raise ValueError("a conditional map ELSE branch must be a null string")
+    clause = if_then.ifs[0]
+    cond_expr = getattr(clause, "if")
+    if _is_call(cond_expr, functions, AND_NAME):
+        raise ValueError("a conditional map tests one column comparison")
+    comparison = _comparison_name(cond_expr, functions)
+    if comparison is None:
+        raise ValueError("a conditional map tests a column comparison")
+    condition = _column_test(
+        project.common.hint.alias, child.fields, cond_expr, comparison)
+    if not _is_call(clause.then, functions, AI_MAP_NAME):
+        raise ValueError("a conditional ProjectRel THEN branch must call ai_map")
+    prompt, field, max_tokens = _parse_map_call(clause.then, child.fields)
+    if condition.relation != field[0]:
+        raise ValueError(
+            "a conditional map must test a column of the mapped relation")
+    output = _map_output(project, child, field[0])
+    operator = Map(
+        project.common.hint.alias, field[0], prompt, max_tokens, output,
+        condition=condition)
+    return _Decoded(
+        (*child.fields, (field[0], output)),
         child.tables,
         _with_text_column(child.text_columns, field),
         (*child.operators, operator),
@@ -1145,6 +1331,9 @@ def _validate_relational(info: PlanInfo) -> None:
         for name, _descending in info.sort.keys:
             if name not in info.fields:
                 raise ValueError(f"sort key {name!r} is not a field")
+    if (info.sort is None and info.fetch is not None
+            and info.fetch.offset != 0):
+        raise ValueError("an unordered fetch must have offset 0")
     if not info.select or any(name not in info.fields for name in info.select):
         raise ValueError("a relational projection selects fields of its "
                          "last step")
@@ -1157,8 +1346,11 @@ def _validate_relational(info: PlanInfo) -> None:
         if info.fetch is None and info.aggregate is None and (
                 f"{score.relation}.{score.output}" not in info.select):
             raise ValueError(f"score column {score.output!r} is never used")
+    used = {f"{op.relation}.{op.output}"
+            for op in (*info.starts_withs, *info.contains)}
+    used.update(info.select)
     for extract in (*info.extracts, *info.maps):
-        if f"{extract.relation}.{extract.output}" not in info.select:
+        if f"{extract.relation}.{extract.output}" not in used:
             raise ValueError(
                 f"answer column {extract.output!r} is never used")
 
@@ -1173,8 +1365,13 @@ def _validate_info(info: PlanInfo) -> None:
     if len(set(operator_ids)) != len(operator_ids):
         raise ValueError("QUAIL-B operator IDs must be unique")
     if info.relational:
-        _validate_relational(info)
-        return
+        if len(info.relations) == 1:
+            _validate_relational(info)
+            return
+        if (info.scores or len(info.tail) != 1
+                or not isinstance(info.tail[0], Fetch)
+                or info.tail[0].offset != 0):
+            raise ValueError("a relational QUAIL-B query reads one relation")
     if len(info.relations) != len(info.joins) + 1:
         raise ValueError("QUAIL-B plan must join every relation")
     joined = {info.base_alias}
@@ -1199,8 +1396,9 @@ def _validate_info(info: PlanInfo) -> None:
                     f"classification {operator.id!r} of joined rows must follow the "
                     "join of its two relations")
         elif (
-            isinstance(operator, (Filter, Classify, InList, ColumnTest,
-                                  Extract, SaeFeatures, Map, StartsWith))
+            isinstance(operator, (Filter, OrFilter, Classify, InList,
+                                  ColumnTest, Extract, SaeFeatures, Map,
+                                  StartsWith, Contains))
             and index > first_join[operator.relation]
         ):
             raise ValueError(
@@ -1240,6 +1438,7 @@ def _validate_info(info: PlanInfo) -> None:
                              "select both relations' ids")
     used = {operator.output for operator in info.in_lists}
     used.update(operator.output for operator in info.starts_withs)
+    used.update(operator.output for operator in info.contains)
     used.update(name.split(".", 1)[1] for name in info.select)
     for operator in info.classifies:
         if operator.output not in used:

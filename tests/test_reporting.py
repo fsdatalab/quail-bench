@@ -143,6 +143,36 @@ def _untraced_cases() -> list[tuple[str, quail_b.RunOutput]]:
                 runtime_s=1.0,
             ),
         ),
+        (
+            "IMDB-28",
+            quail_b.RunOutput(
+                {},
+                {},
+                pa.table({"r": ["r0"]}),
+                runtime_s=1.0,
+            ),
+        ),
+        (
+            "CUAD-23",
+            quail_b.RunOutput(
+                {},
+                {},
+                pa.table({"c": ["c0"], "contract": [{"governing_law": "NY"}]}),
+                runtime_s=1.0,
+            ),
+        ),
+        (
+            "SALES-9",
+            quail_b.RunOutput(
+                {},
+                {},
+                pa.table({
+                    "c": ["sc0"],
+                    "objection": pa.array([None], pa.string()),
+                }),
+                runtime_s=1.0,
+            ),
+        ),
     ]
 
 

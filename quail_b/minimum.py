@@ -142,7 +142,7 @@ def validate_prompt_pieces(spec, pieces) -> dict:
                "preamble": _token_list(pieces.get("preamble", ()), "preamble"),
                "filters": [], "joins": [], "classifies": [], "scores": [],
                "extracts": [], "features": [], "maps": []}
-    stages = {filter_spec.id for filter_spec in spec.info.filters}
+    stages = {filter_spec.id for filter_spec in spec.info.all_filters}
     for item in pieces.get("filters", ()):
         operator_id = item.get("id")
         if operator_id not in stages:
@@ -452,7 +452,7 @@ def _minimum_prompt_tokens(spec, pieces, filter_answers, join_answers,
 
     tails = {item["id"]: tuple(item["tail"]) for item in pieces["filters"]}
     filters = {
-        filter_spec.id: filter_spec for filter_spec in spec.info.filters
+        filter_spec.id: filter_spec for filter_spec in spec.info.all_filters
     }
     for operator_id, table in filter_answers.items():
         alias = filters[operator_id].relation
@@ -665,7 +665,7 @@ def output_tokens(spec, filter_answers, join_answers,
     special tokens.
     """
     total = 0
-    for operator in spec.info.filters:
+    for operator in spec.info.all_filters:
         table = (filter_answers or {}).get(operator.id)
         if table is None:
             return None
@@ -708,7 +708,7 @@ def proxy_output_tokens(spec, filter_answers, join_answers) -> int | None:
     """Count output tokens for `proxy=True` filter and join rows."""
     total = 0
     for operators, answers in (
-            (spec.info.filters, filter_answers),
+            (spec.info.all_filters, filter_answers),
             (spec.info.joins, join_answers)):
         for operator in operators:
             table = (answers or {}).get(operator.id)
@@ -740,7 +740,7 @@ def input_tokens(spec, pieces, filter_answers, join_answers,
 
     total = 0
     preamble = len(pieces["preamble"])
-    filters = {item.id: item for item in spec.info.filters}
+    filters = {item.id: item for item in spec.info.all_filters}
     for piece in pieces["filters"]:
         table = filter_answers.get(piece["id"])
         if table is None:

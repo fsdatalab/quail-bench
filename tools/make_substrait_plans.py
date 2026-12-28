@@ -81,7 +81,9 @@ from quail_b.substrait import (
     BOOLEAN_EXTENSION_URN,
     CASE_SENSITIVITY,
     COMPARISON_EXTENSION_URN,
+    CONTAINS_NAME,
     EQUAL_NAME,
+    OR_NAME,
     STARTS_WITH_NAME,
     STRING_EXTENSION_URN,
     SUBSTRAIT_VERSION,
@@ -123,6 +125,8 @@ _FUNCTIONS = {
     AI_SAE_FEATURES_NAME: (20, AI_EXTENSION_URN),
     AI_MAP_NAME: (21, AI_EXTENSION_URN),
     STARTS_WITH_NAME: (22, STRING_EXTENSION_URN),
+    CONTAINS_NAME: (23, STRING_EXTENSION_URN),
+    OR_NAME: (24, BOOLEAN_EXTENSION_URN),
 }
 _COMPARISONS = {
     "=": EQUAL_NAME, "<>": "not_equal:any_any", "<": "lt:any_any",
@@ -200,6 +204,7 @@ class Map:
     prompt: str
     max_tokens: int
     output: str
+    condition: tuple[str, str, int | float | str] | None = None
 
 
 @dataclass(frozen=True)
@@ -271,6 +276,14 @@ class Filter:
 
 
 @dataclass(frozen=True)
+class OrFilter:
+    """Keep documents of one relation passing at least one AI filter."""
+
+    input: "Scan | Where | Filter | Classify | InList | Score | Extract"
+    prompts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Classify:
     """Add one label column to one relation from a fixed list of labels.
 
@@ -316,6 +329,18 @@ class StartsWith:
     input: Map
     output: str
     prefix: str
+
+
+@dataclass(frozen=True)
+class Contains:
+    """Keep documents whose extract or map answer contains a substring.
+
+    The test ignores letter case.
+    """
+
+    input: Extract | Map
+    output: str
+    substring: str
 
 
 @dataclass(frozen=True)
@@ -502,9 +527,9 @@ class _Emitter:
     """
 
     def __init__(self):
-        self.counts = {"filter": 0, "join": 0, "classify": 0,
-                       "in-list": 0, "starts-with": 0, "where": 0,
-                       "score": 0, "extract": 0,
+        self.counts = {"filter": 0, "or-filter": 0, "join": 0, "classify": 0,
+                       "in-list": 0, "starts-with": 0, "contains": 0,
+                       "where": 0, "score": 0, "extract": 0,
                        "sae-features": 0, "map": 0,
                        "aggregate": 0, "having": 0, "sort": 0, "fetch": 0}
         self.functions = set()
@@ -574,14 +599,33 @@ class _Emitter:
             common = _common(self._operator_id("map"))
             common.hint.output_names.extend(
                 ".".join(field) for field in output_fields)
+            call = _call(AI_MAP_NAME, [
+                _literal(node.prompt),
+                _field(fields.index((alias, text[alias]))),
+                _number(node.max_tokens),
+            ], _string_type())
+            if node.condition is None:
+                expression = call
+            else:
+                column, comparison, value = node.condition
+                fn_name = _COMPARISONS[comparison]
+                self.functions.add(fn_name)
+                cond = _call(fn_name, [
+                    _field(fields.index((alias, column))),
+                    _number(value),
+                ])
+                null_str = algebra.Expression(
+                    literal=algebra.Expression.Literal(
+                        null=_nullable_string_type()))
+                clause = algebra.Expression.IfThen.IfClause(
+                    **{"if": cond, "then": call})
+                expression = algebra.Expression(
+                    if_then=algebra.Expression.IfThen(
+                        ifs=[clause], **{"else": null_str}))
             relation = algebra.ProjectRel(
                 common=common,
                 input=rel,
-                expressions=[_call(AI_MAP_NAME, [
-                    _literal(node.prompt),
-                    _field(fields.index((alias, text[alias]))),
-                    _number(node.max_tokens),
-                ], _string_type())],
+                expressions=[expression],
             )
             return algebra.Rel(project=relation), output_fields, text
 
@@ -677,6 +721,39 @@ class _Emitter:
                 common=_common(self._operator_id("starts-with")),
                 input=rel,
                 condition=condition,
+            )
+            return algebra.Rel(filter=relation), fields, text
+
+        if isinstance(node, Contains):
+            rel, fields, text = self.emit(node.input)
+            (field,) = [field for field in fields if field[1] == node.output]
+            self.functions.add(CONTAINS_NAME)
+            condition = _call(CONTAINS_NAME, [
+                _field(fields.index(field)), _literal(node.substring)])
+            condition.scalar_function.options.add(
+                name=CASE_SENSITIVITY[0], preference=[CASE_SENSITIVITY[1]])
+            relation = algebra.FilterRel(
+                common=_common(self._operator_id("contains")),
+                input=rel,
+                condition=condition,
+            )
+            return algebra.Rel(filter=relation), fields, text
+
+        if isinstance(node, OrFilter):
+            rel, fields, text = self.emit(node.input)
+            (alias,) = text
+            self.functions.update({AI_FILTER_NAME, OR_NAME})
+            branches = [
+                _call(AI_FILTER_NAME, [
+                    _literal(prompt),
+                    _field(fields.index((alias, text[alias]))),
+                ])
+                for prompt in node.prompts
+            ]
+            relation = algebra.FilterRel(
+                common=_common(self._operator_id("or-filter")),
+                input=rel,
+                condition=_call(OR_NAME, branches),
             )
             return algebra.Rel(filter=relation), fields, text
 
@@ -1263,6 +1340,15 @@ QUERIES = (
           Map(InList(_sentiment(_reviews()), "sentiment", ("mixed",)),
               prompts.IMDB_MAP_SUMMARY, 256, "summary"),
           select=("r", "r.sentiment", "r.summary"), draft=True),
+    Query("IMDB-26", "filter: F1 (positive aspect) -> unordered limit 10",
+          Fetch(_filters(_reviews(), F1), 10),
+          select=("r",), draft=True),
+    Query("IMDB-27", "join: J1 (reviews x aspects) -> unordered limit 10",
+          Fetch(Join(_reviews(), _aspects(), ("r", "a"), DISCUSS_ASPECT), 10),
+          select=("r", "a"), draft=True),
+    Query("IMDB-28", "OR filter: F1 (positive aspect) or F4 (discusses ending)",
+          OrFilter(_reviews(), (F1, F4)),
+          select=("r",), draft=True),
 
     Query("BIO-1", "filter: serious adverse event",
           _filters(_reports(), SERIOUS_ADVERSE_EVENT)),
@@ -1336,6 +1422,11 @@ QUERIES = (
                            prompts.FEV_TOPIC_LABELS, "topic"),
                  "topic", ("politics", "history")),
           select=("c", "c.topic")),
+    Query("FEV-12", "filter F13 on evidence + REFUTE join on a claim's "
+          "Wikipedia page",
+          Join(_claims("c", "evidence_wiki_url"), _filters(_evidence(), F13),
+               ("c", "e"), REFUTE, on=(("evidence_wiki_url", "id"),)),
+          draft=True),
 
     Query("LEP-1", "filter: LEP1 (reasoning does not apply)",
           _filters(_contexts(), LEP1)),
@@ -1608,6 +1699,11 @@ QUERIES = (
     Query("SALES-8", "map: the main objection and what the customer said",
           _objection(_sales_calls()),
           select=("c", "c.objection"), draft=True),
+    Query("SALES-9", "conditional map: main objection only for deals in "
+          "negotiation, null otherwise",
+          Map(_sales_calls("c", "deal_stage"), prompts.SALES_MAP_OBJECTION, 32,
+              "objection", condition=("deal_stage", "=", "Negotiation")),
+          select=("c", "c.objection"), draft=True),
 
     # CUAD contracts, with the lawyers' labels.
     Query("CUAD-1", "extract: the governing law of each contract",
@@ -1712,6 +1808,11 @@ QUERIES = (
           _contract_aspects(),
           select=("c", *(f"c.{name}" for name, _ in CONTRACT_ASPECTS)),
           draft=True),
+    Query("CUAD-23", "extract: governing law -> contains 'delaware'",
+          Contains(_cuad_extract(_contracts(), "Governing Law",
+                                 "governing_law"),
+                   "governing_law", "delaware"),
+          select=("c", Struct("contract", ("c.governing_law",))), draft=True),
 
     Query("SEC-1", "filter: announced CEO departure", _sec_departures(),
           draft=True),
