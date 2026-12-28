@@ -448,9 +448,10 @@ zero. Generating an answer is not KV regret.
 
 ### Pushdown and limit drafts
 
-Six draft queries test unordered `LIMIT` pushdown, boolean `OR` short-circuiting,
-conditional `CASE` maps, join-filter ordering, and substring filters on extracted
-spans:
+Eight draft queries test unordered `LIMIT` pushdown, boolean `OR`
+short-circuiting, key-only `HAVING` row goals, conditional `CASE` maps,
+accepted-side prefix early stopping, join-filter ordering, and substring
+filters on extracted spans:
 
 - **IMDB-26:** Filter reviews with F1 and return any 10 matching review IDs
   (unordered `LIMIT 10`).
@@ -460,12 +461,18 @@ spans:
   the ending) using a boolean `OR` filter.
 - **FEV-12:** Join claims to their own Wikipedia passage (`evidence_wiki_url = id`)
   using `REFUTE`, with F13 filtering the evidence table.
+- **REL-AGENT-8:** Filter agent trace snapshots with `AGENT_IMPLEMENTED_FIX`,
+  group by `trajectory_id`, and return only `trajectory_id` for trajectories
+  with at least two fixes (`HAVING COUNT(*) >= 2`).
 - **SALES-9:** Run the SALES-6 objection map (32 tokens) only when
   `deal_stage = 'Negotiation'`, returning `NULL` for all other calls.
+- **SALES-10:** Run the SALES-6 objection map (32 tokens) with the `price`
+  starts-with filter and return only matching call IDs (`c.id`), so decoding
+  can stop early on both accepted and rejected rows.
 - **CUAD-23:** Extract the governing law of each contract as in CUAD-1 and keep
   contracts whose extracted span contains `delaware` (case-insensitive).
 
-All six drafts are excluded from the default 85 queries. Load them by ID with
+All eight drafts are excluded from the default 85 queries. Load them by ID with
 `accuracy=False`.
 
 ### SAE feature queries

@@ -1531,6 +1531,14 @@ QUERIES = (
               (("n", ">=", 5),)),
               (("mean_fix_score", True), ("t.trajectory_id", False))), 10),
           select=("t.trajectory_id", "mean_fix_score", "n")),
+    Query("REL-AGENT-8", "implemented a fix -> trajectories with at least "
+          "two fixes (key only)",
+          Having(Aggregate(
+              _filters(_traces_with_columns(), AGENT_IMPLEMENTED_FIX),
+              ("t.trajectory_id",),
+              (("fixes", "count", None),)),
+              (("fixes", ">=", 2),)),
+          select=("t.trajectory_id",), draft=True),
 
     # Customer support traces and coding agent runs, for agent trace analytics.
     Query("SUPPORT-1", "customer messages -> filter: frustrated with the agent",
@@ -1704,6 +1712,9 @@ QUERIES = (
           Map(_sales_calls("c", "deal_stage"), prompts.SALES_MAP_OBJECTION, 32,
               "objection", condition=("deal_stage", "=", "Negotiation")),
           select=("c", "c.objection"), draft=True),
+    Query("SALES-10", "map: main objection -> price objections (ids only)",
+          StartsWith(_objection(_sales_calls()), "objection", "price"),
+          select=("c",), draft=True),
 
     # CUAD contracts, with the lawyers' labels.
     Query("CUAD-1", "extract: the governing law of each contract",

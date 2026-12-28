@@ -32,7 +32,8 @@ from tools.make_substrait_plans import (
 )
 
 PUSHDOWN_DRAFTS = (
-    "IMDB-26", "IMDB-27", "IMDB-28", "FEV-12", "SALES-9", "CUAD-23",
+    "IMDB-26", "IMDB-27", "IMDB-28", "FEV-12", "REL-AGENT-8",
+    "SALES-9", "SALES-10", "CUAD-23",
 )
 
 REVIEWS = pa.table({
@@ -138,6 +139,16 @@ def test_pushdown_queries_are_drafts_and_decode_cleanly():
     assert not cuad23.relational
     assert cuad23.contains == (
         Contains("contains-1", "c", "governing_law", "delaware"),)
+
+    rel8 = get_query("REL-AGENT-8").info
+    assert rel8.relational
+    assert rel8.select == ("t.trajectory_id",)
+    assert rel8.having.tests == (("fixes", ">=", 2),)
+
+    sales10 = get_query("SALES-10").info
+    assert not sales10.relational
+    assert sales10.select == ("c.id",)
+    assert len(sales10.starts_withs) == 1
 
 
 def test_unordered_fetch_on_filter_and_join_scores_any_valid_subset():
@@ -291,6 +302,46 @@ def test_contains_filter_on_extract_scores_prefiltered_answers():
     assert scoring.can_score_from_answers(spec, output)
     assert "contains-1" in scoring.unlabeled_operators(spec, None)
     assert _query_hash(spec) != _query_hash(get_query("CUAD-1"))
+
+
+def test_sales10_and_rel_agent8_validate_early_stopping():
+    sales10 = get_query("SALES-10")
+    sales_out = quail_b.RunOutput(
+        {}, {}, pa.table({"c": ["c0"]}), runtime_s=0.5,
+        map_answers={"map-1": pa.table({
+            "c": ["c0", "c1", "c2"],
+            "answer": ["price", "timing", "competitor"],
+        })},
+    )
+    _validate_output(sales10, sales_out, {"sales_calls": SALES})
+    assert scoring.can_score_from_answers(sales10, sales_out)
+
+    traces = pa.table({
+        "id": ["s0", "s1", "s2", "s3", "s4"],
+        "trace": ["t0", "t1", "t2", "t3", "t4"],
+        "trajectory_id": ["A", "A", "A", "B", "B"],
+        "turn_index": [5, 10, 15, 5, 10],
+        "token_count": [100, 200, 300, 100, 200],
+    })
+    truth = GroundTruthCollection("gt_test", "c_test", 0.1, None, {
+        "fix": _filter_labels(
+            "fix", prompts.AGENT_IMPLEMENTED_FIX,
+            traces["id"].to_pylist(), [True, True, True, True, False],
+        ),
+    })
+    rel8 = get_query("REL-AGENT-8")
+    # Early-stopped after 2 matches in trajectory A (s2 skipped)
+    rel_out = quail_b.RunOutput(
+        {"filter-1": pa.table({
+            "t": ["s0", "s1", "s3", "s4"],
+            "answer": [True, True, True, False],
+        })},
+        {}, pa.table({"trajectory_id": ["A"]}), runtime_s=0.5,
+    )
+    _validate_output(rel8, rel_out, {"agent_traces": traces})
+    acc = scoring.evaluate(rel8, rel_out, truth, {"agent_traces": traces})
+    assert acc["output_accuracy"]["exact_match"]
+    assert acc["answer_accuracy"]["evaluated"] == 4
 
 
 def test_invalid_pushdown_plans_are_rejected():

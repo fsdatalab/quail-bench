@@ -346,6 +346,12 @@
     "privacy": false
   },
   {
+    "id": "REL-AGENT-8",
+    "description": "implemented a fix -> trajectories with at least two fixes (key only)",
+    "privacy": false,
+    "draft": true
+  },
+  {
     "id": "SUPPORT-1",
     "description": "customer messages -> filter: frustrated with the agent",
     "privacy": false
@@ -496,6 +502,12 @@
   {
     "id": "SALES-9",
     "description": "conditional map: main objection only for deals in negotiation, null otherwise",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "SALES-10",
+    "description": "map: main objection -> price objections (ids only)",
     "privacy": false,
     "draft": true
   },
