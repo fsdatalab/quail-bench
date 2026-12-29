@@ -135,6 +135,18 @@
     "draft": true
   },
   {
+    "id": "IMDB-26",
+    "description": "filter: F1 (positive aspect) -> unordered limit 10",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "IMDB-27",
+    "description": "join: J1 (reviews x aspects) -> unordered limit 10",
+    "privacy": false,
+    "draft": true
+  },
+  {
     "id": "BIO-1",
     "description": "filter: serious adverse event",
     "privacy": false
@@ -322,6 +334,18 @@
     "privacy": false
   },
   {
+    "id": "REL-AGENT-8",
+    "description": "implemented a fix -> trajectories with at least two fixes (key only)",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "REL-AGENT-9",
+    "description": "OR filter: turn_index >= 10 or recovered",
+    "privacy": false,
+    "draft": true
+  },
+  {
     "id": "SUPPORT-1",
     "description": "customer messages -> filter: frustrated with the agent",
     "privacy": false
@@ -470,6 +494,24 @@
     "draft": true
   },
   {
+    "id": "SALES-9",
+    "description": "conditional map: main objection only for deals in negotiation, null otherwise",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "SALES-10",
+    "description": "map: main objection -> price objections (ids only)",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "SALES-11",
+    "description": "next-call offer-change join + price objection map filter on the follow-up call",
+    "privacy": false,
+    "draft": true
+  },
+  {
     "id": "CUAD-1",
     "description": "extract: the governing law of each contract",
     "privacy": false
@@ -583,6 +625,12 @@
   {
     "id": "CUAD-22",
     "description": "16 long maps: one aspect of the contract each",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "CUAD-23",
+    "description": "extract: governing law -> contains 'delaware'",
     "privacy": false,
     "draft": true
   },

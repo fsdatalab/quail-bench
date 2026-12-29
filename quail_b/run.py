@@ -15,7 +15,9 @@ from quail_b.benchmark import load_benchmark
 from quail_b.minimum import token_metrics
 from quail_b.rendering import PROMPT_FORMAT
 from quail_b.scoring import (
+    _COMPARE,
     RunOutput,
+    _column_by_id,
     answer_labels,
     corpus_ids,
     encode_ids,
@@ -31,11 +33,13 @@ from quail_b.scoring import (
 from quail_b.substrait import (
     Classify,
     ColumnTest,
+    Contains,
     Extract,
     Filter,
     InList,
     Join,
     Map,
+    OrFilter,
     SaeFeatures,
     Score,
     StartsWith,
@@ -79,6 +83,21 @@ def _query_hash(spec):
                 "relation": operator.relation,
                 "prompt": operator.prompt,
             })
+        elif isinstance(operator, OrFilter):
+            operators.append({
+                "kind": "or_filter",
+                "id": operator.id,
+                "relation": operator.relation,
+                "prompts": operator.prompts,
+                **({"column_tests": [
+                    {
+                        "column": test.column,
+                        "comparison": test.comparison,
+                        "value": test.value,
+                    }
+                    for test in operator.column_tests
+                ]} if operator.column_tests else {}),
+            })
         elif isinstance(operator, Classify):
             operators.append({
                 "kind": "classify",
@@ -117,6 +136,14 @@ def _query_hash(spec):
                 "output": operator.output,
                 "prefix": operator.prefix,
             })
+        elif isinstance(operator, Contains):
+            operators.append({
+                "kind": "contains",
+                "id": operator.id,
+                "relation": operator.relation,
+                "output": operator.output,
+                "substring": operator.substring,
+            })
         elif isinstance(operator, ColumnTest):
             operators.append({
                 "kind": "column_test",
@@ -142,6 +169,11 @@ def _query_hash(spec):
                 "prompt": operator.prompt,
                 "max_tokens": operator.max_tokens,
                 "output": operator.output,
+                **({"condition": {
+                    "column": operator.condition.column,
+                    "comparison": operator.condition.comparison,
+                    "value": operator.condition.value,
+                }} if operator.condition is not None else {}),
             })
         elif isinstance(operator, SaeFeatures):
             operators.append({
@@ -357,10 +389,12 @@ def _validate_output(spec, output, tables):
     map_columns = {operator.output: operator for operator in spec.info.maps}
     returned_maps = selected_maps(spec)
 
-    def validate_map_strings(table, names):
+    def validate_map_strings(table, names, *, allow_null=False):
         for name in names:
             column = table[name]
-            if column.null_count or not pa.types.is_string(column.type):
+            if not pa.types.is_string(column.type):
+                raise ValueError("map answers must be strings")
+            if not allow_null and column.null_count:
                 raise ValueError("map answers must be non-null strings")
 
     maps = {operator.id: operator for operator in spec.info.maps}
@@ -386,7 +420,22 @@ def _validate_output(spec, output, tables):
                 alias: rows[alias].cast(pa.string()),
                 "returned": rows[operator.output],
             }).join(known, keys=[alias], join_type="left outer")
-            same = pc.equal(joined["returned"], joined["known"]).fill_null(False)
+            if operator.condition is None:
+                same = pc.equal(
+                    joined["returned"], joined["known"]).fill_null(False)
+            else:
+                cond = operator.condition
+                source = tables[spec.info.relation(alias).table]
+                passed = pc.fill_null(
+                    _COMPARE[cond.comparison](
+                        _column_by_id(source, cond.column, joined[alias]),
+                        cond.value),
+                    False,
+                )
+                hit_ok = pc.equal(
+                    joined["returned"], joined["known"]).fill_null(False)
+                miss_ok = pc.is_null(joined["returned"])
+                same = pc.if_else(passed, hit_ok, miss_ok)
             if joined.num_rows and not pc.all(same).as_py():
                 raise ValueError(
                     f"a returned {operator.output} answer differs from the engine's "
@@ -470,7 +519,13 @@ def _validate_output(spec, output, tables):
             rows, [name for name in columns if name in feature_columns])
         rows_follow_features(rows)
         validate_map_strings(
-            rows, [name for name in columns if name in map_columns])
+            rows, [name for name in columns
+                   if name in map_columns and map_columns[name].condition is None])
+        validate_map_strings(
+            rows, [name for name in columns
+                   if name in map_columns
+                   and map_columns[name].condition is not None],
+            allow_null=True)
         rows_follow_maps(rows)
 
     answers = scores_from_answers(spec, output, tables)
@@ -525,7 +580,7 @@ def _validate_output(spec, output, tables):
             raise ValueError("proxy flags must be non-null booleans")
 
     filters = {
-        filter_spec.id: filter_spec for filter_spec in spec.info.filters
+        filter_spec.id: filter_spec for filter_spec in spec.info.all_filters
     }
     for operator_id, table in (output.filter_answers or {}).items():
         if operator_id not in filters:
