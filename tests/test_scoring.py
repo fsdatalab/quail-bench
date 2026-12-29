@@ -459,7 +459,7 @@ def test_load_benchmark_with_local_reference_labels(tmp_path):
     output_dir = tmp_path / "run"
     record = benchmark.run(
         run_query, queries=["IMDB-1"], output_dir=output_dir, root=tmp_path,
-        gpu_hourly_rate_usd=3.6, metadata={"engine": "test"})
+        gpu_hourly_rate_usd=3.6, metadata={"engine": "test"}, accuracy=True)
     row = record["queries"][0]["metrics"]
     assert row["accuracy"]["answer_accuracy"]["accuracy"] == 1.0
     assert row["documents_per_second"] == 1.0
@@ -487,7 +487,7 @@ def test_load_benchmark_with_local_reference_labels(tmp_path):
 
     untraced = benchmark.run(
         output_only, queries=["IMDB-1"], output_dir=tmp_path / "untraced",
-        root=tmp_path, collection_id=collection_id)
+        root=tmp_path, collection_id=collection_id, accuracy=True)
     accuracy = untraced["queries"][0]["metrics"]["accuracy"]
     assert accuracy["answer_accuracy"] is None
     assert accuracy["output_accuracy"]["precision"] == 1.0

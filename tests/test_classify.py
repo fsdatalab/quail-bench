@@ -352,7 +352,7 @@ def _imdb_13_output(rows=True, wrong_row=False):
 
 def test_classification_run_scores_labels_and_rows(tmp_path):
     _imdb_13(tmp_path)
-    benchmark = quail_b.load_benchmark(["IMDB-13"], root=tmp_path)
+    benchmark = quail_b.load_benchmark(["IMDB-13"], root=tmp_path, accuracy=True)
     expected = quail_b.scoring.expected_rows(
         benchmark.queries[0], benchmark.ground_truth, benchmark.tables)
     assert sorted(expected.to_pylist(), key=str) == sorted([
@@ -363,7 +363,7 @@ def test_classification_run_scores_labels_and_rows(tmp_path):
 
     record = quail_b.run(
         lambda spec, tables: _imdb_13_output(), queries=["IMDB-13"],
-        output_dir=tmp_path / "run", root=tmp_path)
+        output_dir=tmp_path / "run", root=tmp_path, accuracy=True)
     accuracy = record["queries"][0]["metrics"]["accuracy"]
     assert accuracy["label_accuracy"] == {
         "correct": 1, "evaluated": 3, "unlabeled": 0, "accuracy": 0.333333}
@@ -386,7 +386,7 @@ def test_classification_run_scores_labels_and_rows(tmp_path):
         None, None, _imdb_13_output().rows, runtime_s=1.0)
     record = quail_b.run(
         lambda spec, tables: untraced, queries=["IMDB-13"],
-        output_dir=tmp_path / "untraced", root=tmp_path)
+        output_dir=tmp_path / "untraced", root=tmp_path, accuracy=True)
     output = record["queries"][0]["metrics"]["accuracy"]["output_accuracy"]
     assert (output["predicted_rows"], output["matching_rows"]) == (3, 2)
     assert record["queries"][0]["metrics"]["accuracy"]["label_accuracy"] is None
@@ -472,7 +472,8 @@ def test_two_label_columns_and_chained_calls(tmp_path):
                 "c", ["c0", "c1", "c2"], ["politics", "science", "history"])})
 
     record = quail_b.run(execute, queries=["IMDB-14", "AGENT-4", "FEV-11"],
-                         output_dir=tmp_path / "run", root=tmp_path)
+                         output_dir=tmp_path / "run", root=tmp_path,
+                         accuracy=True)
     imdb, agent, fever = (
         item["metrics"]["accuracy"] for item in record["queries"])
     assert imdb["label_accuracy"] == {
@@ -513,7 +514,7 @@ def _imdb_15_output(pair_answers=None, extra_row=False):
 
 def test_joined_classification_run_scores_labels_and_rows(tmp_path):
     _imdb_15(tmp_path)
-    benchmark = quail_b.load_benchmark(["IMDB-15"], root=tmp_path)
+    benchmark = quail_b.load_benchmark(["IMDB-15"], root=tmp_path, accuracy=True)
     expected = quail_b.scoring.expected_rows(
         benchmark.queries[0], benchmark.ground_truth, benchmark.tables)
     assert sorted(expected.to_pylist(), key=str) == sorted([
@@ -527,7 +528,7 @@ def test_joined_classification_run_scores_labels_and_rows(tmp_path):
 
     record = quail_b.run(
         lambda spec, tables: _imdb_15_output(), queries=["IMDB-15"],
-        output_dir=tmp_path / "run", root=tmp_path)
+        output_dir=tmp_path / "run", root=tmp_path, accuracy=True)
     item = record["queries"][0]
     accuracy = item["metrics"]["accuracy"]
     # r0 is the only correct sentiment; both joined-row labels agree
@@ -553,7 +554,7 @@ def test_joined_classification_run_scores_labels_and_rows(tmp_path):
         None, None, _imdb_15_output().rows, runtime_s=1.0)
     record = quail_b.run(
         lambda spec, tables: untraced, queries=["IMDB-15"],
-        output_dir=tmp_path / "untraced", root=tmp_path)
+        output_dir=tmp_path / "untraced", root=tmp_path, accuracy=True)
     output = record["queries"][0]["metrics"]["accuracy"]["output_accuracy"]
     assert (output["predicted_rows"], output["matching_rows"]) == (2, 1)
     assert record["queries"][0]["metrics"]["accuracy"]["label_accuracy"] is None
@@ -573,7 +574,7 @@ def test_joined_rows_must_follow_their_labels(tmp_path):
     record = quail_b.run(
         lambda spec, tables: _imdb_15_output(unlabeled, extra_row=True),
         queries=["IMDB-15"], output_dir=tmp_path / "unlabeled",
-        root=tmp_path)
+        root=tmp_path, accuracy=True)
     labels = record["queries"][0]["metrics"]["accuracy"]["label_accuracy"]
     # three sentiment answers and the three labeled pairs
     assert (labels["evaluated"], labels["unlabeled"]) == (6, 1)
@@ -582,11 +583,11 @@ def test_joined_rows_must_follow_their_labels(tmp_path):
 def test_reference_joined_rows_need_a_label(tmp_path):
     # (r2, a1) is a reference join pair of a critical review without a label
     _imdb_15(tmp_path, JOINED_LABELS[:3])
-    benchmark = quail_b.load_benchmark(["IMDB-15"], root=tmp_path)
+    benchmark = quail_b.load_benchmark(["IMDB-15"], root=tmp_path, accuracy=True)
     with pytest.raises(KeyError, match="predicate_2 and 1 pairs of join-1"):
         quail_b.scoring.expected_rows(
             benchmark.queries[0], benchmark.ground_truth, benchmark.tables)
     with pytest.raises(KeyError, match="1 pairs of join-1"):
         quail_b.run(
             lambda spec, tables: _imdb_15_output(), queries=["IMDB-15"],
-            output_dir=tmp_path / "run", root=tmp_path)
+            output_dir=tmp_path / "run", root=tmp_path, accuracy=True)

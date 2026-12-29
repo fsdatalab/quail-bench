@@ -77,7 +77,7 @@ completion. The run halts on the first adapter or scoring error.
 | `metadata` | `None` | JSON object recording engine, model, and settings |
 | `gpu_count` | `1` | GPUs allocated per query |
 | `gpu_hourly_rate_usd` | `None` | Hourly rate per GPU for cost calculation |
-| `accuracy` | `True` | Load reference labels and score accuracy (`False` for unlabeled queries) |
+| `accuracy` | `False` | Load reference labels and score accuracy (labeled queries only) |
 | `collection_id` | `None` | Reference label collection ID (default: published) |
 | `cache_dir` | `None` | Local download cache (default: `~/.cache/quail-b`) |
 | `data_dir` | `None` | Local Parquet input directory overriding downloads |
@@ -119,30 +119,31 @@ shapes.
 Scale factors `0.1`, `0.5`, and `1.0` sample 10%, 50%, and 100% of each
 dataset's target size using fixed seeds over fixed upstream revisions (SEC
 filings are published at `1.0` only). The first run fetches required Parquet
-tables (and reference labels, where published) from `s3://quail-bench` into
-`~/.cache/quail-b` (override with `QUAIL_B_CACHE_DIR` or `cache_dir`). Every
-loaded table is verified against its published corpus hash.
+tables (and reference labels, when `accuracy=True`) from `s3://quail-bench`
+into `~/.cache/quail-b` (override with `QUAIL_B_CACHE_DIR` or `cache_dir`).
+Every loaded table is verified against its published corpus hash.
 
 Accuracy is not a primary focus of QUAIL-B, and only a subset of queries (85 of
 130) have published reference labels. Most published filter, join, and
 classification labels are outputs of `Qwen/Qwen3-32B-FP8`; upstream human
 annotations are used for the FEVER support join, the LePaRD citation join, and
-CUAD filters, joins, governing-law classification, and spans. Pass
-`accuracy=False` when running queries without published labels.
+CUAD filters, joins, governing-law classification, and spans. Accuracy scoring
+is disabled by default; pass `accuracy=True` to score queries with published
+labels.
 
 See [docs/data.md](docs/data.md) for scale-factor row counts, memory usage,
 S3 layout, published corpus and collection IDs, and direct label loading.
 
 ## Metrics and Output
 
-Every run reports query latency (`runtime_s`) and, when reference labels exist,
-output row precision, recall, F1, and exact match. Optional adapter outputs
-enable operator-level accuracy (predicate, label, and span F1), document and
-join throughput, token counts (input, output, proxy, fresh, and prefix-KV
-minimum), KV regret, and GPU cost. Metrics lacking required inputs appear as
-`unavailable` in `report.md` and `null` in `run.json` and
-`measurements.parquet`. See [docs/metrics.md](docs/metrics.md) for exact
-definitions.
+Every run reports query latency (`runtime_s`). Setting `accuracy=True` enables
+output row precision, recall, F1, exact match, and operator-level accuracy
+(predicate, label, and span F1) on queries with published labels. Optional
+adapter outputs enable document and join throughput, token counts (input,
+output, proxy, fresh, and prefix-KV minimum), KV regret, and GPU cost. Metrics
+lacking required inputs appear as `unavailable` in `report.md` and `null` in
+`run.json` and `measurements.parquet`. See [docs/metrics.md](docs/metrics.md)
+for exact definitions.
 
 Run directory layout:
 

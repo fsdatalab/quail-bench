@@ -281,7 +281,7 @@ def test_extraction_run_scores_spans_and_rows(tmp_path):
                 LABEL_SETS)
     record = quail_b.run(
         lambda spec, tables: _cuad_7_output(), queries=["CUAD-7"],
-        output_dir=tmp_path / "run", root=tmp_path)
+        output_dir=tmp_path / "run", root=tmp_path, accuracy=True)
     accuracy = record["queries"][0]["metrics"]["accuracy"]
     # "Audit yearly" matches its span up to punctuation; the null answer
     # of c2, which has a span, scores zero

@@ -90,7 +90,7 @@ def test_join_runs_at_all_scales_and_report_cli(tmp_path):
         record = quail_b.run(
             execute, queries=["IMDB-4"], scale_factor=sf,
             output_dir=destination, root=tmp_path, gpu_count=2,
-            gpu_hourly_rate_usd=3.6)
+            gpu_hourly_rate_usd=3.6, accuracy=True)
         assert record["schema_version"] == 2
         metrics = record["queries"][0]["metrics"]
         assert metrics["input_rows"] == {"r": 2, "a": 1}
@@ -160,7 +160,7 @@ def test_prompt_pieces_give_the_minimum_and_the_regret(
     destination = tmp_path / "run"
     record = quail_b.run(execute, queries=["IMDB-4"], output_dir=destination,
                          root=tmp_path, gpu_count=2,
-                         gpu_hourly_rate_usd=hourly_rate)
+                         gpu_hourly_rate_usd=hourly_rate, accuracy=True)
     metrics = record["queries"][0]["metrics"]
     # the preamble once, then "good" and "bad" (4 and 3 tokens, sharing
     # nothing); per review the two filter tails and the frame, which
@@ -279,7 +279,8 @@ def test_saved_answers_survive_scoring_failure_and_can_move(tmp_path):
             None, None, pa.table({"r": ["r0"], "a": ["a0"]}), runtime_s=2.0)
 
     destination = tmp_path / "run"
-    quail_b.run(execute, queries=["IMDB-4"], output_dir=destination, root=tmp_path)
+    quail_b.run(execute, queries=["IMDB-4"], output_dir=destination,
+                root=tmp_path, accuracy=True)
     record = json.loads((destination / "run.json").read_text())
     assert record["queries"][0]["metrics"]["document_pairs_per_second"] is None
     shutil.copytree(destination, tmp_path / "copied")
@@ -301,7 +302,7 @@ def test_saved_answers_survive_scoring_failure_and_can_move(tmp_path):
 
     quail_b.run(
         missing_label, queries=["IMDB-4"], output_dir=tmp_path / "pinned",
-        root=tmp_path, collection_id=collection)
+        root=tmp_path, collection_id=collection, accuracy=True)
     with pytest.raises(ValueError, match="loaded 1 rows"):
         quail_b.report(tmp_path / "pinned", root=tmp_path)
     assert (tmp_path / "pinned/IMDB-4/rows.parquet").exists()
@@ -317,7 +318,7 @@ def test_a_run_without_reference_labels_saves_answers_and_no_accuracy(tmp_path):
             pa.table({"r": ["r1"], "a": ["a0"]}), runtime_s=2.0)
 
     record = quail_b.run(execute, queries=["IMDB-4"], output_dir=tmp_path / "run",
-                         root=tmp_path, accuracy=False)
+                         root=tmp_path)
     assert record["collection_id"] is None
     (item,) = record["queries"]
     accuracy = item["metrics"]["accuracy"]

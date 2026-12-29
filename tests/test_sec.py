@@ -157,7 +157,7 @@ def sec_corpus(monkeypatch, tmp_path):
 
 def test_sec_loader_validates_identity_and_requires_explicit_labels(sec_corpus):
     loaded = quail_b.load_benchmark(
-        SEC_IDS, scale_factor=1.0, data_dir=sec_corpus, accuracy=False)
+        SEC_IDS, scale_factor=1.0, data_dir=sec_corpus)
     assert loaded.tables[sec.SEC_TABLE].num_rows == 4
     assert loaded.ground_truth is None
     assert loaded.corpus_id == sec.sec_identity(
@@ -168,7 +168,8 @@ def test_sec_loader_validates_identity_and_requires_explicit_labels(sec_corpus):
     assert engine_table["text_chars"].to_pylist() == [6, 9_600, 90_001, 9_601]
     assert sec.build_sec_corpus(sec_corpus) == sec_corpus
     with pytest.raises(ValueError, match="not published"):
-        quail_b.load_benchmark("SEC-1", scale_factor=1.0, data_dir=sec_corpus)
+        quail_b.load_benchmark(
+            "SEC-1", scale_factor=1.0, data_dir=sec_corpus, accuracy=True)
     table = sec.load_sec_table(sec_corpus)
     pq.write_table(table.set_column(1, "text", pa.array(["changed"] * 4)),
                    sec_corpus / "sec_filings.parquet")
@@ -209,9 +210,9 @@ def test_sec_download_uses_cache_and_works_without_source_files(
     monkeypatch.setattr(_files, "_location", location)
     monkeypatch.setattr(sec, "_location", location)
     with download_cache(tmp_path / "cache"):
-        first = quail_b.load_benchmark(SEC_IDS, scale_factor=1.0, accuracy=False)
+        first = quail_b.load_benchmark(SEC_IDS, scale_factor=1.0)
         shutil.rmtree(directory)
-        second = quail_b.load_benchmark(SEC_IDS, scale_factor=1.0, accuracy=False)
+        second = quail_b.load_benchmark(SEC_IDS, scale_factor=1.0)
     assert first.corpus_id == sec.SEC_CORPUS_ID
     assert first.ground_truth is None
     assert first.tables[sec.SEC_TABLE].num_rows == 4
@@ -220,8 +221,7 @@ def test_sec_download_uses_cache_and_works_without_source_files(
 
 def test_sec_loads_from_published_mirror(published_sec):
     root, _ = published_sec
-    suite = quail_b.load_benchmark(
-        SEC_IDS, scale_factor=1.0, accuracy=False, root=root)
+    suite = quail_b.load_benchmark(SEC_IDS, scale_factor=1.0, root=root)
     assert suite.corpus_id == sec.SEC_CORPUS_ID
     assert suite.tables[sec.SEC_TABLE].num_rows == 4
 
@@ -251,7 +251,7 @@ def test_sec_requires_labels_before_downloading(monkeypatch):
 
     monkeypatch.setattr(sec, "load_sec_table", unexpected_download)
     with pytest.raises(ValueError, match="not published"):
-        quail_b.load_benchmark("SEC-1", scale_factor=1.0)
+        quail_b.load_benchmark("SEC-1", scale_factor=1.0, accuracy=True)
 
 
 def test_source_download_pins_revision_and_caches_only_input_columns(
@@ -398,7 +398,8 @@ def test_sec_queries_run_with_an_explicit_matching_reference_collection(
 
     record = quail_b.run(
         adapter, queries=SEC_IDS, scale_factor=1.0, data_dir=sec_corpus,
-        collection_id=truth.collection_id, output_dir=tmp_path / "run")
+        collection_id=truth.collection_id, output_dir=tmp_path / "run",
+        accuracy=True)
     assert record["status"] == "complete"
     assert all(query["status"] == "complete" for query in record["queries"])
     for query in record["queries"]:
@@ -406,4 +407,4 @@ def test_sec_queries_run_with_an_explicit_matching_reference_collection(
             assert query["metrics"]["accuracy"]["span_accuracy"]["token_f1"] == 1.0
     with pytest.raises(ValueError, match="wrong collection ID"):
         quail_b.load_benchmark("SEC-1", scale_factor=1.0, data_dir=sec_corpus,
-                               collection_id="gt_other")
+                               collection_id="gt_other", accuracy=True)

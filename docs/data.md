@@ -47,9 +47,9 @@ Each reference answer uses approximately 25 bytes in memory:
 A subset of queries (85 of 130, selected when `queries=None`) have published
 reference labels covering every filter, join, classification, and extraction
 operator in that subset. Joined-row classifications store one label per row
-retained by the reference join. Pass `accuracy=False` when running queries
-without published labels (such as maps, SAE features, SEC filings, and
-unlabeled extraction or pushdown queries).
+retained by the reference join. Accuracy scoring is disabled by default
+(`accuracy=False`); pass `accuracy=True` to load reference labels and score
+accuracy.
 
 Accuracy is not a primary focus of QUAIL-B. Most published labels are synthetic
 outputs from a single model (`Qwen/Qwen3-32B-FP8`) and do not represent human
@@ -74,9 +74,9 @@ Published artifacts reside under `s3://quail-bench/ground_truth/quailb/schema_v1
 | `label_sets/<dataset>/<predicate>/<label_set_id>/` | Parquet labels for one predicate |
 | `collections/<collection_id>/` | Mapping from predicates to label set IDs |
 
-Corpus and collection IDs are content hashes. `quail_b.run` loads the matching
-collection automatically and writes both IDs into `run.json`. Compare runs only
-when their corpus and collection IDs match.
+Corpus and collection IDs are content hashes. With `accuracy=True`,
+`quail_b.run` loads the matching collection automatically and writes both IDs
+into `run.json`. Compare runs only when their corpus and collection IDs match.
 
 | Scale factor | Corpus ID | Collection ID |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ scoring:
 import quail_b
 from quail_b.scoring import agreement, expected_rows
 
-benchmark = quail_b.load_benchmark(["IMDB-4"], scale_factor=0.1)
+benchmark = quail_b.load_benchmark(["IMDB-4"], scale_factor=0.1, accuracy=True)
 labels = benchmark.ground_truth
 query = benchmark.queries[0]
 

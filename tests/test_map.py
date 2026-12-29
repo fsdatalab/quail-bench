@@ -464,7 +464,7 @@ def test_map_only_run_scores_ids_and_rescores_without_reference_predicates(tmp_p
         map_answers={"map-1": pa.table({"r": ids, "answer": text})})
     directory = tmp_path / "run"
     record = quail_b.run(lambda query, tables: output, queries=[spec.id],
-                         output_dir=directory, root=tmp_path)
+                         output_dir=directory, root=tmp_path, accuracy=True)
     metrics = record["queries"][0]["metrics"]
     accuracy = metrics["accuracy"]
     assert accuracy["answer_accuracy"] is None
@@ -495,7 +495,8 @@ def test_map_text_is_not_scored_but_accompanying_classification_is(tmp_path):
         map_answers={"map-1": pa.table({"r": ["r0", "r1", "r2"],
                                        "answer": answers})})
     record = quail_b.run(lambda query, tables: output, queries=[spec.id],
-                         output_dir=tmp_path / "run", root=tmp_path)
+                         output_dir=tmp_path / "run", root=tmp_path,
+                         accuracy=True)
     accuracy = record["queries"][0]["metrics"]["accuracy"]
     assert accuracy["label_accuracy"]["correct"] == 3
     assert accuracy["span_accuracy"] is None
@@ -524,7 +525,8 @@ def test_map_text_is_not_scored_but_accompanying_filter_and_sorted_ids_are(tmp_p
         runtime_s=1.0, map_answers={"map-1": pa.table({
             "c": ["c2", "c0"], "answer": ["Another.", "One summary."]})})
     record = quail_b.run(lambda query, tables: output, queries=[spec.id],
-                         output_dir=tmp_path / "run", root=tmp_path)
+                         output_dir=tmp_path / "run", root=tmp_path,
+                         accuracy=True)
     accuracy = record["queries"][0]["metrics"]["accuracy"]
     assert accuracy["answer_accuracy"]["correct"] == 3
     assert accuracy["span_accuracy"] is None
@@ -546,7 +548,7 @@ def test_a_draft_with_an_unlabeled_filter_runs_and_scores_no_rows(tmp_path):
             "r": ["r0", "r2"], "answer": text}) for op in spec.info.maps})
     directory = tmp_path / "run"
     record = quail_b.run(lambda query, tables: output, queries=[spec.id],
-                         output_dir=directory, root=tmp_path)
+                         output_dir=directory, root=tmp_path, accuracy=True)
     accuracy = record["queries"][0]["metrics"]["accuracy"]
     assert accuracy["unlabeled_operators"] == ["filter-1"]
     assert accuracy["answer_accuracy"] is None
@@ -559,13 +561,12 @@ def test_a_draft_with_an_unlabeled_filter_runs_and_scores_no_rows(tmp_path):
 def test_a_published_query_still_needs_its_labels(tmp_path):
     _collection(tmp_path, IMDB_TABLES, [])
     with pytest.raises(ValueError, match="no reference labels"):
-        quail_b.load_benchmark(["IMDB-1"], root=tmp_path)
+        quail_b.load_benchmark(["IMDB-1"], root=tmp_path, accuracy=True)
 
 
 def test_map_drafts_load_inputs_without_reference_labels(tmp_path):
     _collection(tmp_path, IMDB_TABLES, [])
-    suite = quail_b.load_benchmark(
-        ["IMDB-22", "IMDB-20"], accuracy=False, root=tmp_path)
+    suite = quail_b.load_benchmark(["IMDB-22", "IMDB-20"], root=tmp_path)
     assert [spec.id for spec in suite.queries] == ["IMDB-22", "IMDB-20"]
     assert suite.tables["reviews"].equals(REVIEWS)
 

@@ -55,7 +55,7 @@ class Benchmark:
 
 
 def load_benchmark(only=None, *, scale_factor=0.1, data_dir=None,
-                   collection_id=None, accuracy=True, root=None) -> Benchmark:
+                   collection_id=None, accuracy=False, root=None) -> Benchmark:
     """Load selected inputs and labels, downloading published inputs by default.
 
     Args:
@@ -63,7 +63,7 @@ def load_benchmark(only=None, *, scale_factor=0.1, data_dir=None,
         scale_factor: Published scale factor: 0.1, 0.5, or 1.0. SEC uses 1.0.
         data_dir: Local input directory, or None to download published inputs.
         collection_id: Reference collection ID, or None for the active one.
-        accuracy: Whether to load reference labels for scoring.
+        accuracy: Whether to load reference labels for scoring (default False).
         root: Published data root, or None for the public S3 bucket.
     """
     specs = select_queries(only, scale_factor=scale_factor)

@@ -4,8 +4,8 @@ QUAIL-B stores 130 queries (plus 2 privacy-policy queries in the catalog) as
 [Substrait](https://substrait.io/) ProtoJSON plans under
 [`quail_b/plans/`](../quail_b/plans/). Query ordering and descriptions are
 recorded in [`quail_b/plans/catalog.json`](../quail_b/plans/catalog.json). A
-subset of queries (85) have published reference labels; pass `accuracy=False`
-for queries without published labels.
+subset of queries (85) have published reference labels; pass `accuracy=True`
+when scoring accuracy on those queries.
 
 Inspect queries and tables directly:
 
@@ -188,7 +188,7 @@ Runs exceeding 24,000 Qwen3 tokens are excluded. The `mode` column records
 | WRENCH-7 | File or check tampered with in exploit steps | `ai_filter` over steps, then `ai_extract` (unlabeled) |
 | WRENCH-8 | Cheating thought and test-peeking command per step | Two `ai_extract`s over `wrench_steps` (unlabeled) |
 
-`WRENCH-6` to `WRENCH-8` have no published reference spans; pass `accuracy=False`.
+`WRENCH-6` to `WRENCH-8` have no published reference spans.
 
 ### Sales Call Queries
 
@@ -239,7 +239,7 @@ named `contract`.
 | CUAD-16 | Text of all 41 clause categories per contract | 41 `ai_extract`s on one contract (unlabeled) |
 
 Two additional extraction queries read `reviews` and return answers in a
-`review` struct column (no published reference spans; pass `accuracy=False`):
+`review` struct column (no published reference spans):
 
 | Query | Question | Operators |
 | --- | --- | --- |
@@ -250,9 +250,8 @@ Two additional extraction queries read `reviews` and return answers in a
 
 `ai_map(prompt, document, max_tokens)` greedily generates a nonnull string up
 to `max_tokens` answer tokens using template `"{0}\n\n<instruction>"`. Map
-answers have no reference labels and are not accuracy-scored; run by query ID
-with `accuracy=False`. Parenthetical numbers below indicate `max_tokens` per
-call.
+answers have no reference labels and are not accuracy-scored. Parenthetical
+numbers below indicate `max_tokens` per call.
 
 | Query | Description |
 | --- | --- |
@@ -277,7 +276,7 @@ call.
 
 These eight queries exercise unordered limits, `OR` short-circuiting, key-only
 `HAVING` row goals, conditional maps, early stopping, join-filter pull-up, and
-substring filters. Run by query ID with `accuracy=False`.
+substring filters.
 
 | Query | Optimization exercised | Description |
 | --- | --- | --- |
@@ -295,8 +294,7 @@ substring filters. Run by query ID with `accuracy=False`.
 `ai_sae_features(prompt, document, pooling)` returns nonzero sparse autoencoder
 features `(feature, strength)` without generating text. `pooling="last"` reads
 the final prompt token; `pooling="max"` takes the maximum strength per feature
-across all prompt tokens. No reference features are published; run by query ID
-with `accuracy=False`.
+across all prompt tokens. No reference features are published.
 
 | Query | Question | Operators |
 | --- | --- | --- |
@@ -313,9 +311,8 @@ with `accuracy=False`.
 `sec_filings` normalizes `text` to Unicode NFC and includes `text_chars`.
 `SEC-2`, `SEC-3`, and `SEC-7` to `SEC-10` filter to 1,056 long filings from
 2023 or later. SEC queries have no published reference labels and must be run
-separately at `scale_factor=1.0` with `accuracy=False`.
-[`quail_b/sec.py`](../quail_b/sec.py) defines the source revision, sampling
-rules, and manifest verification.
+separately at `scale_factor=1.0`. [`quail_b/sec.py`](../quail_b/sec.py) defines
+the source revision, sampling rules, and manifest verification.
 
 | Query | Question | Operators |
 | --- | --- | --- |

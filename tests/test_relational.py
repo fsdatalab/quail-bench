@@ -243,7 +243,7 @@ def test_relational_runs_rescore_from_their_saved_rows(tmp_path):
     _published_inputs(tmp_path)
     destination = tmp_path / "run"
     record = quail_b.run(execute, queries=["REL-AGENT-1"],
-                         output_dir=destination, root=tmp_path)
+                         output_dir=destination, root=tmp_path, accuracy=True)
     metrics = record["queries"][0]["metrics"]
     assert metrics["accuracy"]["output_accuracy"]["exact_match"]
     quail_b.report(destination, rescore=True, root=tmp_path)

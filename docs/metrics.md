@@ -1,7 +1,7 @@
 # QUAIL-B Metrics Specification
 
-Every run reports query runtime and output quality. Additional metrics are
-computed when the required adapter outputs are supplied. Metrics lacking
+Every run reports query runtime. Additional metrics are computed when
+`accuracy=True` or the required adapter outputs are supplied. Metrics lacking
 required inputs appear as `unavailable` in `report.md` and `null` in `run.json`
 and `measurements.parquet`; missing values are never reported as zero.
 
@@ -10,12 +10,12 @@ and `measurements.parquet`; missing values are never reported as zero.
 | Metric | Required adapter inputs |
 | --- | --- |
 | Query time | `runtime_s` |
-| Output precision, recall, F1, exact match | `rows` |
+| Output precision, recall, F1, exact match | `rows` and `accuracy=True` |
 | Document throughput | `runtime_s` (queries with zero joins) |
 | Join throughput | Complete `join_answers` or `measurements["evaluated_document_pairs"]` |
-| Predicate-level accuracy | `filter_answers` / `join_answers` |
-| Label accuracy | `classify_answers` |
-| Span accuracy | `extract_answers` |
+| Predicate-level accuracy | `filter_answers` / `join_answers` and `accuracy=True` |
+| Label accuracy | `classify_answers` and `accuracy=True` |
+| Span accuracy | `extract_answers` and `accuracy=True` |
 | Fresh tokens | `measurements["fresh_tokens"]` |
 | Input tokens and throughput | `prompt_pieces` + complete answers, or `measurements["input_tokens"]` |
 | Proxy input tokens | Complete answers, `prompt_pieces`, and `fresh_tokens` |
