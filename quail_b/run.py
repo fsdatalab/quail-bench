@@ -687,7 +687,7 @@ def _score(spec, output, suite, gpu_count, gpu_hourly_rate_usd, tokens=None):
 def run(run_query, *, queries=None, scale_factor=0.1, output_dir,
         metadata=None, gpu_count=1, gpu_hourly_rate_usd=None,
         collection_id=None, cache_dir=None, data_dir=None, root=None,
-        accuracy=True):
+        accuracy=False):
     """Run selected queries, save their answers, and generate a report.
 
     Args:
@@ -702,8 +702,8 @@ def run(run_query, *, queries=None, scale_factor=0.1, output_dir,
         cache_dir: Download cache directory, or None for the default.
         data_dir: Optional directory of input Parquet files to validate.
         root: Optional published-data mirror for offline use.
-        accuracy: Whether to load reference labels and score accuracy.
-            False runs queries without published labels, such as SEC.
+        accuracy: Whether to load reference labels and score accuracy
+            (default False). Set True to score queries with published labels.
 
     Returns:
         The saved run record. Query failures raise after saving their status.

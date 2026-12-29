@@ -141,9 +141,10 @@ def test_current_benchmark_rejects_chat_reference_labels(
         "gt_test", corpus_id, 0.1, "qwen3-32b-fp8", {spec.key: labels})
     monkeypatch.setattr(loading, "load_ground_truth", lambda *a, **kw: truth)
     with pytest.raises(ValueError, match="different prompt format"):
-        loading.load_benchmark("IMDB-1", root=tmp_path)
+        loading.load_benchmark("IMDB-1", root=tmp_path, accuracy=True)
     labels.predicate_payload = payload
-    assert loading.load_benchmark("IMDB-1", root=tmp_path).ground_truth is truth
+    assert loading.load_benchmark(
+        "IMDB-1", root=tmp_path, accuracy=True).ground_truth is truth
 
 
 def test_prompt_format_selects_its_own_active_collection(tmp_path):
@@ -208,13 +209,15 @@ def test_bio_4_requires_category_labels_before_a_run(monkeypatch, tmp_path):
 
     truth = collection(False)
     monkeypatch.setattr(loading, "load_ground_truth", lambda *a, **kw: truth)
-    assert loading.load_benchmark("BIO-3", root=tmp_path).ground_truth is truth
-    with pytest.raises(ValueError, match="BIO-4 has no reference labels"):
-        loading.load_benchmark("BIO-4", root=tmp_path)
     assert loading.load_benchmark(
-        "BIO-4", root=tmp_path, accuracy=False).ground_truth is None
+        "BIO-3", root=tmp_path, accuracy=True).ground_truth is truth
+    with pytest.raises(ValueError, match="BIO-4 has no reference labels"):
+        loading.load_benchmark("BIO-4", root=tmp_path, accuracy=True)
+    assert loading.load_benchmark(
+        "BIO-4", root=tmp_path).ground_truth is None
     truth = collection(True)
-    assert loading.load_benchmark("BIO-4", root=tmp_path).ground_truth is truth
+    assert loading.load_benchmark(
+        "BIO-4", root=tmp_path, accuracy=True).ground_truth is truth
 
 
 def _publish(root, corpus_id_for, tables, revisions):

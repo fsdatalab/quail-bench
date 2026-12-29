@@ -57,7 +57,11 @@ def test_package_version_matches_pyproject():
 def test_readme_default_query_counts_and_table_match_catalog():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     catalog = _catalog()
-    default_ids = {
+    public_ids = {
+        entry["id"] for entry in catalog
+        if not entry.get("privacy")
+    }
+    labeled_ids = {
         entry["id"] for entry in catalog
         if not entry.get("draft") and not entry.get("privacy")
     }
@@ -68,25 +72,32 @@ def test_readme_default_query_counts_and_table_match_catalog():
     ))
 
     counts = _default_count_mentions(readme)
-    assert counts, "README.md should state the default query count"
-    assert all(count == len(default_ids) for count in counts), (
+    assert all(count == len(labeled_ids) for count in counts), (
         f"README.md default query counts {counts} disagree with catalog "
-        f"({len(default_ids)})"
+        f"({len(labeled_ids)})"
     )
+    assert f"containing {len(public_ids)} queries" in readme
 
     lines = readme.splitlines()
-    header = lines.index("| Dataset | Queries | Tables | Task |")
+    header = lines.index("| Dataset | Queries | Tables | Task | Labeled |")
     table_ids: set[str] = set()
+    table_labeled: set[str] = set()
     for line in lines[header + 2:]:
         if not line.startswith("|"):
             break
         cells = [cell.strip() for cell in line.strip("|").split("|")]
         table_ids.update(_expand_ranges(cells[1], prefixes))
+        table_labeled.update(_expand_ranges(cells[4], prefixes))
 
-    assert table_ids == default_ids, (
-        f"README.md default query table disagrees with catalog: "
-        f"extra={sorted(table_ids - default_ids)}, "
-        f"missing={sorted(default_ids - table_ids)}"
+    assert table_ids == public_ids, (
+        f"README.md query table disagrees with catalog: "
+        f"extra={sorted(table_ids - public_ids)}, "
+        f"missing={sorted(public_ids - table_ids)}"
+    )
+    assert table_labeled == labeled_ids, (
+        f"README.md labeled query column disagrees with catalog: "
+        f"extra={sorted(table_labeled - labeled_ids)}, "
+        f"missing={sorted(labeled_ids - table_labeled)}"
     )
 
 
@@ -134,7 +145,13 @@ def test_docs_only_reference_existing_catalog_query_ids():
         r"\b(" + "|".join(re.escape(prefix) for prefix in prefixes) + r")-\d+\b"
     )
 
-    for relative in ("README.md", "AGENTS.md", "docs/reference.md"):
-        text = (ROOT / relative).read_text(encoding="utf-8")
+    doc_paths = [
+        ROOT / "README.md",
+        ROOT / "AGENTS.md",
+        *sorted((ROOT / "docs").glob("*.md")),
+    ]
+    for path in doc_paths:
+        relative = path.relative_to(ROOT)
+        text = path.read_text(encoding="utf-8")
         unknown = sorted({match.group(0) for match in id_re.finditer(text)} - all_ids)
         assert not unknown, f"{relative} references unknown query IDs: {unknown}"
