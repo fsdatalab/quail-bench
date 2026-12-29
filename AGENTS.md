@@ -20,7 +20,7 @@ Drafts are excluded from the default 85 queries. Load them by ID with
   key-only HAVING row goals, conditional maps, accepted-side prefix early
   stopping, join-filter pull-up, and case-insensitive substring filters.
 
-Read `README.md` for the public benchmark contract and metric definitions.
+Read `README.md` and `docs/` for the public benchmark contract and metric definitions.
 
 ## Repository map
 
