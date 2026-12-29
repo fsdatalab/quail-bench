@@ -147,12 +147,6 @@
     "draft": true
   },
   {
-    "id": "IMDB-28",
-    "description": "OR filter: F1 (positive aspect) or F4 (discusses ending)",
-    "privacy": false,
-    "draft": true
-  },
-  {
     "id": "BIO-1",
     "description": "filter: serious adverse event",
     "privacy": false
@@ -242,12 +236,6 @@
     "id": "FEV-11",
     "description": "classify: claim topic; the political and historical claims, with their topic",
     "privacy": false
-  },
-  {
-    "id": "FEV-12",
-    "description": "filter F13 on evidence + REFUTE join on a claim's Wikipedia page",
-    "privacy": false,
-    "draft": true
   },
   {
     "id": "LEP-1",
@@ -348,6 +336,12 @@
   {
     "id": "REL-AGENT-8",
     "description": "implemented a fix -> trajectories with at least two fixes (key only)",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "REL-AGENT-9",
+    "description": "OR filter: turn_index >= 10 or recovered",
     "privacy": false,
     "draft": true
   },
@@ -508,6 +502,12 @@
   {
     "id": "SALES-10",
     "description": "map: main objection -> price objections (ids only)",
+    "privacy": false,
+    "draft": true
+  },
+  {
+    "id": "SALES-11",
+    "description": "next-call offer-change join + price objection map filter on the follow-up call",
     "privacy": false,
     "draft": true
   },

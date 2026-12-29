@@ -32,8 +32,8 @@ from tools.make_substrait_plans import (
 )
 
 PUSHDOWN_DRAFTS = (
-    "IMDB-26", "IMDB-27", "IMDB-28", "FEV-12", "REL-AGENT-8",
-    "SALES-9", "SALES-10", "CUAD-23",
+    "IMDB-26", "IMDB-27", "REL-AGENT-8", "REL-AGENT-9",
+    "SALES-9", "SALES-10", "SALES-11", "CUAD-23",
 )
 
 REVIEWS = pa.table({
@@ -46,6 +46,7 @@ ASPECTS = pa.table({
 })
 SALES = pa.table({
     "id": ["c0", "c1", "c2"],
+    "prev_call_id": pa.array([None, "c0", "c1"], pa.string()),
     "deal_stage": ["Negotiation", "Closed Won", "Negotiation"],
     "transcript": ["price too high", "looks great", "need discount"],
 })
@@ -111,20 +112,24 @@ def test_pushdown_queries_are_drafts_and_decode_cleanly():
     assert imdb27.fetch == Fetch("fetch-1", 0, 10)
     assert len(imdb27.joins) == 1
 
-    imdb28 = get_query("IMDB-28").info
-    assert not imdb28.relational
-    assert len(imdb28.or_filters) == 1
-    assert imdb28.or_filters[0] == OrFilter(
-        "or-filter-1", "r", (prompts.F1, prompts.F4))
-    assert [branch.id for branch in imdb28.all_filters] == [
-        "or-filter-1:1", "or-filter-1:2"]
+    rel9 = get_query("REL-AGENT-9").info
+    assert not rel9.relational
+    assert len(rel9.or_filters) == 1
+    assert isinstance(rel9.or_filters[0], OrFilter)
+    assert rel9.or_filters[0].prompts == (prompts.AGENT_RECOVERED,)
+    assert len(rel9.or_filters[0].column_tests) == 1
+    test = rel9.or_filters[0].column_tests[0]
+    assert (test.relation, test.column, test.comparison, test.value) == (
+        "t", "turn_index", ">=", 10)
+    assert [branch.id for branch in rel9.all_filters] == ["or-filter-1:1"]
 
-    fev12 = get_query("FEV-12").info
-    assert not fev12.relational
-    assert fev12.filters[0].relation == "e"
-    assert fev12.filters[0].prompt == prompts.F13
-    assert fev12.joins[0].prompt == prompts.REFUTE
-    assert fev12.joins[0].on == (("evidence_wiki_url", "id"),)
+    sales11 = get_query("SALES-11").info
+    assert not sales11.relational
+    assert sales11.joins[0].prompt == prompts.SALES_CHANGED_OFFER
+    assert sales11.joins[0].on == (("id", "prev_call_id"),)
+    assert len(sales11.maps) == 1
+    assert len(sales11.starts_withs) == 1
+    assert sales11.select == ("c1.id", "c2.id", "c2.objection")
 
     sales9 = get_query("SALES-9").info
     assert not sales9.relational
@@ -196,47 +201,77 @@ def test_unordered_fetch_on_filter_and_join_scores_any_valid_subset():
 
 
 def test_or_filter_short_circuit_scoring_and_token_minimum():
-    spec = get_query("IMDB-28")
-    truth = _imdb_truth()
-    tables = {"reviews": REVIEWS}
-    # Short-circuit: branch 1 checks all 4 rows, branch 2 checks only F1=False
+    spec = get_query("REL-AGENT-9")
+    traces = pa.table({
+        "id": ["s0", "s1", "s2", "s3"],
+        "trace": ["short 0", "short 1", "long 2", "long 3"],
+        "trajectory_id": ["A", "A", "A", "B"],
+        "turn_index": [5, 5, 10, 15],
+        "token_count": [100, 100, 5000, 8000],
+    })
+    truth = GroundTruthCollection("gt_test", "c_test", 0.1, None, {
+        "rec": _filter_labels(
+            "rec", prompts.AGENT_RECOVERED,
+            traces["id"].to_pylist(), [True, False, False, True],
+        ),
+    })
+    tables = {"agent_traces": traces}
+    # Short-circuit: s2 and s3 pass turn_index >= 10, so only s0 and s1 run LLM
     output = quail_b.RunOutput(
         filter_answers={
             "or-filter-1:1": pa.table({
-                "r": ["r0", "r1", "r2", "r3"],
-                "answer": [True, False, False, True],
-            }),
-            "or-filter-1:2": pa.table({
-                "r": ["r1", "r2"],
-                "answer": [False, True],
+                "t": ["s0", "s1"],
+                "answer": [True, False],
             }),
         },
         join_answers={},
-        rows=pa.table({"r": ["r0", "r2", "r3"]}),
+        rows=pa.table({"t": ["s0", "s2", "s3"]}),
         runtime_s=0.5,
     )
     _validate_output(spec, output, tables)
     scores = scoring.evaluate(spec, output, truth, tables)
-    assert scores["answer_accuracy"]["evaluated"] == 6
+    assert scores["answer_accuracy"]["evaluated"] == 2
     assert scores["answer_accuracy"]["accuracy"] == 1.0
     assert scores["output_accuracy"]["exact_match"]
 
     pieces = minimum.validate_prompt_pieces(spec, {
         "tokenizer": "test",
         "preamble": [1],
-        "filters": [
-            {"id": "or-filter-1:1", "tail": [10, 11]},
-            {"id": "or-filter-1:2", "tail": [10, 12]},
-        ],
+        "filters": [{"id": "or-filter-1:1", "tail": [10, 11]}],
         "joins": [],
     })
     docs = minimum.DocumentTokens(
         tables, lambda texts: [[100 + i, 200 + i] for i, _ in enumerate(texts)])
     min_tokens = minimum.minimum_input_tokens(
         spec, pieces, output.filter_answers, {}, docs)
-    # 1 preamble + 4 docs * 2 tokens + 4 branch-1 tails (8) + 2 branch-2
-    # divergent suffix tokens (shared prefix [10] counted once) = 19
-    assert min_tokens == 1 + 8 + 8 + 2
+    # 1 preamble + 2 evaluated docs * 2 tokens + 2 tails * 2 tokens = 9
+    assert min_tokens == 1 + 4 + 4
+
+
+def test_sales11_validates_lifted_map_filter_above_join():
+    spec = get_query("SALES-11")
+    tables = {"sales_calls": SALES}
+    # Lifted execution: join keeps only (c1, c2), so map runs only on c2
+    output = quail_b.RunOutput(
+        filter_answers={},
+        join_answers={"join-1": pa.table({
+            "c1": ["c0", "c1"],
+            "c2": ["c1", "c2"],
+            "answer": [False, True],
+        })},
+        rows=pa.table({
+            "c1": ["c1"],
+            "c2": ["c2"],
+            "objection": ["price: wants a discount"],
+        }),
+        runtime_s=0.5,
+        map_answers={"map-1": pa.table({
+            "c2": ["c2"],
+            "answer": ["price: wants a discount"],
+        })},
+    )
+    _validate_output(spec, output, tables)
+    assert scoring.can_score_from_answers(spec, output)
 
 
 def test_conditional_map_validates_lazy_and_eager_runs():

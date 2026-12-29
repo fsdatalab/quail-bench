@@ -534,6 +534,19 @@ def answer_relations(spec: QuerySpec, filter_answers, join_answers,
     for or_filter in spec.info.or_filters:
         passed = set()
         alias = or_filter.relation
+        if or_filter.column_tests:
+            if corpus_rows is None:
+                raise ValueError(
+                    f"{spec.id}: OR filter {or_filter.id} needs corpus rows")
+            rows = corpus_rows[spec.info.relation(alias).table]
+            ids = pa.array([str(row_id) for row_id in _ids(rows)], pa.string())
+            for test in or_filter.column_tests:
+                hits = pc.fill_null(
+                    _COMPARE[test.comparison](
+                        _column_by_id(rows, test.column, ids), test.value),
+                    False,
+                )
+                passed.update(ids.filter(hits).to_pylist())
         for branch in or_filter.branches:
             table = filter_answers.get(branch.id)
             if table is None:
@@ -941,6 +954,13 @@ def expected_survivors(spec: QuerySpec, ground_truth, corpus_rows
             if or_filter.relation != relation.alias:
                 continue
             keep = pa.array([False] * len(ids), pa.bool_())
+            for test in or_filter.column_tests:
+                hits = pc.fill_null(
+                    _COMPARE[test.comparison](
+                        _column_by_id(rows, test.column, ids), test.value),
+                    False,
+                )
+                keep = pc.or_(keep, hits)
             for prompt in or_filter.prompts:
                 labels = _labels(ground_truth, prompt)
                 unknown = pc.invert(pc.is_in(

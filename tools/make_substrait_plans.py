@@ -277,10 +277,11 @@ class Filter:
 
 @dataclass(frozen=True)
 class OrFilter:
-    """Keep documents of one relation passing at least one AI filter."""
+    """Keep documents of one relation passing at least one OR branch."""
 
     input: "Scan | Where | Filter | Classify | InList | Score | Extract"
     prompts: tuple[str, ...]
+    column_tests: tuple[tuple[str, str, int | float | str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -743,13 +744,21 @@ class _Emitter:
             rel, fields, text = self.emit(node.input)
             (alias,) = text
             self.functions.update({AI_FILTER_NAME, OR_NAME})
-            branches = [
+            branches = []
+            for column, comparison, value in node.column_tests:
+                fn_name = _COMPARISONS[comparison]
+                self.functions.add(fn_name)
+                branches.append(_call(fn_name, [
+                    _field(fields.index((alias, column))),
+                    _number(value),
+                ]))
+            branches.extend(
                 _call(AI_FILTER_NAME, [
                     _literal(prompt),
                     _field(fields.index((alias, text[alias]))),
                 ])
                 for prompt in node.prompts
-            ]
+            )
             relation = algebra.FilterRel(
                 common=_common(self._operator_id("or-filter")),
                 input=rel,
@@ -1346,9 +1355,6 @@ QUERIES = (
     Query("IMDB-27", "join: J1 (reviews x aspects) -> unordered limit 10",
           Fetch(Join(_reviews(), _aspects(), ("r", "a"), DISCUSS_ASPECT), 10),
           select=("r", "a"), draft=True),
-    Query("IMDB-28", "OR filter: F1 (positive aspect) or F4 (discusses ending)",
-          OrFilter(_reviews(), (F1, F4)),
-          select=("r",), draft=True),
 
     Query("BIO-1", "filter: serious adverse event",
           _filters(_reports(), SERIOUS_ADVERSE_EVENT)),
@@ -1422,11 +1428,6 @@ QUERIES = (
                            prompts.FEV_TOPIC_LABELS, "topic"),
                  "topic", ("politics", "history")),
           select=("c", "c.topic")),
-    Query("FEV-12", "filter F13 on evidence + REFUTE join on a claim's "
-          "Wikipedia page",
-          Join(_claims("c", "evidence_wiki_url"), _filters(_evidence(), F13),
-               ("c", "e"), REFUTE, on=(("evidence_wiki_url", "id"),)),
-          draft=True),
 
     Query("LEP-1", "filter: LEP1 (reasoning does not apply)",
           _filters(_contexts(), LEP1)),
@@ -1539,6 +1540,10 @@ QUERIES = (
               (("fixes", "count", None),)),
               (("fixes", ">=", 2),)),
           select=("t.trajectory_id",), draft=True),
+    Query("REL-AGENT-9", "OR filter: turn_index >= 10 or recovered",
+          OrFilter(_traces_with_columns(), (AGENT_RECOVERED,),
+                   column_tests=(("turn_index", ">=", 10),)),
+          select=("t",), draft=True),
 
     # Customer support traces and coding agent runs, for agent trace analytics.
     Query("SUPPORT-1", "customer messages -> filter: frustrated with the agent",
@@ -1715,6 +1720,14 @@ QUERIES = (
     Query("SALES-10", "map: main objection -> price objections (ids only)",
           StartsWith(_objection(_sales_calls()), "objection", "price"),
           select=("c",), draft=True),
+    Query("SALES-11", "next-call offer-change join + price objection map "
+          "filter on the follow-up call",
+          Join(_sales_calls("c1"),
+               StartsWith(_objection(_sales_calls("c2", "prev_call_id")),
+                          "objection", "price"),
+               ("c1", "c2"), SALES_CHANGED_OFFER,
+               on=(("id", "prev_call_id"),)),
+          select=("c1", "c2", "c2.objection"), draft=True),
 
     # CUAD contracts, with the lawyers' labels.
     Query("CUAD-1", "extract: the governing law of each contract",

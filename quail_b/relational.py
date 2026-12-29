@@ -58,6 +58,11 @@ def reference_table(spec: QuerySpec, ground_truth, corpus_rows) -> pd.DataFrame:
                 f"{operator.id} tests an answer column, which has no reference")
         if operator in info.or_filters:
             keep = [False] * len(ids)
+            for test in operator.column_tests:
+                column = table[f"{test.relation}.{test.column}"]
+                hits = _COMPARE[test.comparison](
+                    column, test.value).fillna(False).tolist()
+                keep = [prior or bool(hit) for prior, hit in zip(keep, hits)]
             for prompt in operator.prompts:
                 labels = _labels(ground_truth, prompt)
                 answers = labels.answers

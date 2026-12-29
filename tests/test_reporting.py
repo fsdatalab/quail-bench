@@ -144,11 +144,11 @@ def _untraced_cases() -> list[tuple[str, quail_b.RunOutput]]:
             ),
         ),
         (
-            "IMDB-28",
+            "REL-AGENT-9",
             quail_b.RunOutput(
                 {},
                 {},
-                pa.table({"r": ["r0"]}),
+                pa.table({"t": ["s0"]}),
                 runtime_s=1.0,
             ),
         ),

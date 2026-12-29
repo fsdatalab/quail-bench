@@ -5,6 +5,10 @@
       "urn": "extension:org.fsdatalab.quail_b:functions_ai"
     },
     {
+      "extension_urn_anchor": 2,
+      "urn": "extension:io.substrait:functions_comparison"
+    },
+    {
       "extension_urn_anchor": 3,
       "urn": "extension:io.substrait:functions_boolean"
     }
@@ -15,6 +19,13 @@
         "extension_urn_reference": 1,
         "function_anchor": 1,
         "name": "ai_filter:str_str"
+      }
+    },
+    {
+      "extension_function": {
+        "extension_urn_reference": 2,
+        "function_anchor": 12,
+        "name": "gte:any_any"
       }
     },
     {
@@ -33,7 +44,7 @@
             "common": {
               "emit": {
                 "output_mapping": [
-                  2
+                  5
                 ]
               }
             },
@@ -64,25 +75,25 @@
                             "arguments": [
                               {
                                 "value": {
-                                  "literal": {
-                                    "string": "Judge strictly from the review above whether it mentions at least one positive aspect of the movie.\n\n{0}\n\nInstruction: answer TRUE if the review mentions at least one positive aspect of the movie, FALSE otherwise."
-                                  }
-                                }
-                              },
-                              {
-                                "value": {
                                   "selection": {
                                     "direct_reference": {
                                       "struct_field": {
-                                        "field": 1
+                                        "field": 3
                                       }
                                     },
                                     "root_reference": {}
                                   }
                                 }
+                              },
+                              {
+                                "value": {
+                                  "literal": {
+                                    "i32": 10
+                                  }
+                                }
                               }
                             ],
-                            "function_reference": 1,
+                            "function_reference": 12,
                             "output_type": {
                               "bool": {
                                 "nullability": "NULLABILITY_REQUIRED"
@@ -98,7 +109,7 @@
                               {
                                 "value": {
                                   "literal": {
-                                    "string": "Judge strictly from the review above whether it discusses the ending of the movie.\n\n{0}\n\nInstruction: answer TRUE if the review discusses the ending of the movie, FALSE otherwise."
+                                    "string": "Judge strictly from the agent trace above whether the agent recovered after pursuing an approach that did not work. Recovery means the agent recognized or moved past the unsuccessful approach and then made useful progress with a different or corrected approach.\n\n{0}\n\nInstruction: answer TRUE if the trace shows the agent recovering after an unsuccessful approach, FALSE otherwise."
                                   }
                                 }
                               },
@@ -138,7 +149,10 @@
                     "base_schema": {
                       "names": [
                         "id",
-                        "body"
+                        "trace",
+                        "trajectory_id",
+                        "turn_index",
+                        "token_count"
                       ],
                       "struct": {
                         "nullability": "NULLABILITY_REQUIRED",
@@ -152,6 +166,21 @@
                             "string": {
                               "nullability": "NULLABILITY_REQUIRED"
                             }
+                          },
+                          {
+                            "string": {
+                              "nullability": "NULLABILITY_REQUIRED"
+                            }
+                          },
+                          {
+                            "i32": {
+                              "nullability": "NULLABILITY_REQUIRED"
+                            }
+                          },
+                          {
+                            "i32": {
+                              "nullability": "NULLABILITY_REQUIRED"
+                            }
                           }
                         ]
                       }
@@ -159,12 +188,12 @@
                     "common": {
                       "direct": {},
                       "hint": {
-                        "alias": "r"
+                        "alias": "t"
                       }
                     },
                     "named_table": {
                       "names": [
-                        "reviews"
+                        "agent_traces"
                       ]
                     }
                   }
@@ -174,7 +203,7 @@
           }
         },
         "names": [
-          "r"
+          "t"
         ]
       }
     }

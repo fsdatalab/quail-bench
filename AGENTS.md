@@ -15,10 +15,10 @@ Drafts are excluded from the default 85 queries. Load them by ID with
   to SALES-8 generate
   text without reference map answers. IDs, filters, and classifications still
   use the usual scoring rules when reference labels are available.
-- Pushdown and limit drafts: IMDB-26 to IMDB-28, FEV-12, REL-AGENT-8,
-  SALES-9, SALES-10, and CUAD-23 exercise unordered limits, OR filters,
+- Pushdown and limit drafts: IMDB-26, IMDB-27, REL-AGENT-8, REL-AGENT-9,
+  SALES-9 to SALES-11, and CUAD-23 exercise unordered limits, OR filters,
   key-only HAVING row goals, conditional maps, accepted-side prefix early
-  stopping, join-filter reordering, and case-insensitive substring filters.
+  stopping, join-filter pull-up, and case-insensitive substring filters.
 
 Read `README.md` for the public benchmark contract and metric definitions.
 

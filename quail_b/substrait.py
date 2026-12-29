@@ -80,15 +80,20 @@ class Filter:
 
 @dataclass(frozen=True)
 class OrFilter:
-    """Keep documents that answer at least one ai_filter branch TRUE."""
+    """Keep documents passing at least one branch of a boolean OR filter.
+
+    Branches hold one or more `ai_filter` prompts plus optional literal
+    column comparisons (`column_tests`) on the same relation.
+    """
 
     id: str
     relation: str
     prompts: tuple[str, ...]
+    column_tests: tuple[ColumnTest, ...] = ()
 
     @property
     def branches(self) -> tuple[Filter, ...]:
-        """Return each branch as a Filter with a deterministic ID."""
+        """Return each AI branch as a Filter with a deterministic ID."""
         return tuple(
             Filter(f"{self.id}:{index}", self.relation, prompt)
             for index, prompt in enumerate(self.prompts, start=1)
@@ -776,24 +781,39 @@ def _decode(
         if len(branches) < 2:
             raise ValueError("an OR filter needs at least two branches")
         prompts = []
+        tests = []
         aliases = set()
         text_columns = child.text_columns
         for branch in branches:
-            if not _is_call(branch, functions, AI_FILTER_NAME):
+            if _is_call(branch, functions, AI_FILTER_NAME):
+                arguments = _arguments(branch)
+                if len(arguments) != 2:
+                    raise ValueError("ai_filter needs a prompt and document")
+                prompts.append(_literal_string(arguments[0]))
+                field = _selected(child.fields, arguments[1])
+                aliases.add(field[0])
+                text_columns = _with_text_column(text_columns, field)
+            elif (not _is_call(branch, functions, AND_NAME)
+                  and _comparison_name(branch, functions) is not None):
+                test = _column_test(
+                    rel.filter.common.hint.alias,
+                    child.fields,
+                    branch,
+                    _comparison_name(branch, functions),
+                )
+                tests.append(test)
+                aliases.add(test.relation)
+            else:
                 raise ValueError(
-                    "an OR FilterRel combines ai_filter calls only")
-            arguments = _arguments(branch)
-            if len(arguments) != 2:
-                raise ValueError("ai_filter needs a prompt and document")
-            prompts.append(_literal_string(arguments[0]))
-            field = _selected(child.fields, arguments[1])
-            aliases.add(field[0])
-            text_columns = _with_text_column(text_columns, field)
+                    "an OR FilterRel combines ai_filter and comparison "
+                    "calls only")
+        if not prompts:
+            raise ValueError("an OR FilterRel needs at least one ai_filter")
         if len(aliases) != 1:
             raise ValueError("an OR FilterRel tests one relation")
         (alias,) = aliases
         operator = OrFilter(
-            rel.filter.common.hint.alias, alias, tuple(prompts))
+            rel.filter.common.hint.alias, alias, tuple(prompts), tuple(tests))
         return _Decoded(
             child.fields,
             child.tables,

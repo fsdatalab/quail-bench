@@ -89,6 +89,14 @@ def _query_hash(spec):
                 "id": operator.id,
                 "relation": operator.relation,
                 "prompts": operator.prompts,
+                **({"column_tests": [
+                    {
+                        "column": test.column,
+                        "comparison": test.comparison,
+                        "value": test.value,
+                    }
+                    for test in operator.column_tests
+                ]} if operator.column_tests else {}),
             })
         elif isinstance(operator, Classify):
             operators.append({

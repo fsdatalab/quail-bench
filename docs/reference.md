@@ -139,11 +139,12 @@ contains a literal substring. SQL writes the same filter as
 - For an extraction copied verbatim from the document, a document without the
   substring cannot match.
 
-An OR filter combines two or more `ai_filter` calls on the same relation with
-`or:bool` from `extension:io.substrait:functions_boolean`. Each branch is
-addressed in `filter_answers` and `prompt_pieces["filters"]` as
-`or-filter-N:1`, `or-filter-N:2`, and so on, recording only the documents the
-engine evaluated on each branch.
+An OR filter combines two or more branches on the same relation with `or:bool`
+from `extension:io.substrait:functions_boolean`: at least one `ai_filter` call
+and optional literal column comparisons. Each `ai_filter` branch is addressed
+in `filter_answers` and `prompt_pieces["filters"]` as `or-filter-N:1`,
+`or-filter-N:2`, and so on, recording only the documents the engine evaluated
+on each branch.
 
 A conditional map wraps `ai_map` inside a Substrait `IfThen` expression
 (`CASE WHEN <col op literal> THEN ai_map(...) ELSE NULL END`). `map_answers`
