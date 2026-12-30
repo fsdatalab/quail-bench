@@ -442,3 +442,58 @@ def test_output_tokens_and_proxy_output_tokens_in_run_and_report(
     assert zero_time["output_tokens_per_second"] is None
     assert zero_time["cost_usd_per_million_output_tokens"] is None
 
+
+def test_validate_output_accepts_large_string_maps_and_extracts():
+    from quail_b.run import _validate_output
+
+    sales_spec = quail_b.get_query("SALES-9")
+    sales_tables = {
+        "sales_calls": pa.table({
+            "id": pa.array(["c0", "c1"], pa.large_string()),
+            "deal_stage": pa.array(["Negotiation", "Closed Won"], pa.large_string()),
+            "transcript": pa.array(["price high", "looks good"], pa.large_string()),
+        }),
+    }
+    sales_out = quail_b.RunOutput(
+        {}, {},
+        pa.table({
+            "c": pa.array(["c0", "c1"], pa.large_string()),
+            "objection": pa.array(["price high", None], pa.large_string()),
+        }),
+        runtime_s=0.5,
+        map_answers={
+            "map-1": pa.table({
+                "c": pa.array(["c0"], pa.large_string()),
+                "answer": pa.array(["price high"], pa.large_string()),
+            }),
+        },
+    )
+    _validate_output(sales_spec, sales_out, sales_tables)
+
+    cuad_spec = quail_b.get_query("CUAD-23")
+    cuad_tables = {
+        "contracts": pa.table({
+            "id": pa.array(["k0"], pa.large_string()),
+            "text": pa.array(["Governed by Delaware law."], pa.large_string()),
+        }),
+    }
+    cuad_out = quail_b.RunOutput(
+        {}, {},
+        pa.table({
+            "c": pa.array(["k0"], pa.large_string()),
+            "contract": pa.array(
+                [{"governing_law": "Delaware law"}],
+                type=pa.struct([("governing_law", pa.large_string())]),
+            ),
+        }),
+        runtime_s=0.5,
+        extract_answers={
+            "extract-1": pa.table({
+                "c": pa.array(["k0"], pa.large_string()),
+                "answer": pa.array(["Delaware law"], pa.large_string()),
+            }),
+        },
+    )
+    _validate_output(cuad_spec, cuad_out, cuad_tables)
+
+
