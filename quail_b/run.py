@@ -366,12 +366,14 @@ def _validate_output(spec, output, tables):
     label_names = {
         operator.output: operator for operator in spec.info.classifies}
 
+    def _is_string_type(arrow_type):
+        return (pa.types.is_string(arrow_type)
+                or pa.types.is_large_string(arrow_type))
+
     def validate_labels(table, names):
         for name in names:
             column = table[name]
-            if column.null_count or not (
-                    pa.types.is_string(column.type)
-                    or pa.types.is_large_string(column.type)):
+            if column.null_count or not _is_string_type(column.type):
                 raise ValueError("labels must be non-null strings")
             if not table.num_rows:
                 continue
@@ -392,7 +394,7 @@ def _validate_output(spec, output, tables):
     def validate_map_strings(table, names, *, allow_null=False):
         for name in names:
             column = table[name]
-            if not pa.types.is_string(column.type):
+            if not _is_string_type(column.type):
                 raise ValueError("map answers must be strings")
             if not allow_null and column.null_count:
                 raise ValueError("map answers must be non-null strings")
@@ -414,11 +416,11 @@ def _validate_output(spec, output, tables):
                 continue
             alias = operator.relation
             known = pa.table({
-                alias: table[alias].cast(pa.string()),
-                "known": table["answer"]})
+                alias: table[alias].cast(pa.large_string()),
+                "known": table["answer"].cast(pa.large_string())})
             joined = pa.table({
-                alias: rows[alias].cast(pa.string()),
-                "returned": rows[operator.output],
+                alias: rows[alias].cast(pa.large_string()),
+                "returned": rows[operator.output].cast(pa.large_string()),
             }).join(known, keys=[alias], join_type="left outer")
             if operator.condition is None:
                 same = pc.equal(
@@ -480,7 +482,7 @@ def _validate_output(spec, output, tables):
             fields = [output_name(field) for field in struct.fields]
             if (not pa.types.is_struct(column.type)
                     or [item.name for item in column.type] != fields
-                    or not all(pa.types.is_string(item.type)
+                    or not all(_is_string_type(item.type)
                                for item in column.type)):
                 raise ValueError(
                     f"{name} must be a struct of string answers named {fields}")
@@ -493,12 +495,12 @@ def _validate_output(spec, output, tables):
             alias = operator.relation
             struct = spec.info.struct_of(operator).name
             known = pa.table({
-                alias: table[alias].cast(pa.string()),
-                "known": table["answer"].cast(pa.string())})
+                alias: table[alias].cast(pa.large_string()),
+                "known": table["answer"].cast(pa.large_string())})
             joined = pa.table({
-                alias: rows[alias].cast(pa.string()),
+                alias: rows[alias].cast(pa.large_string()),
                 "returned": pc.struct_field(
-                    rows[struct], operator.output).cast(pa.string()),
+                    rows[struct], operator.output).cast(pa.large_string()),
             }).join(known, keys=[alias], join_type="left outer")
             same = pc.or_kleene(
                 pc.equal(joined["returned"], joined["known"]),
@@ -622,7 +624,7 @@ def _validate_output(spec, output, tables):
         if operator_id not in extracts:
             raise ValueError(f"unknown extract operator {operator_id!r}")
         validate_ids(table, [extracts[operator_id].relation])
-        if not pa.types.is_string(table["answer"].type):
+        if not _is_string_type(table["answer"].type):
             raise ValueError("extracted answers must be strings or null")
     feature_calls = {
         operator.id: operator for operator in spec.info.sae_features}
